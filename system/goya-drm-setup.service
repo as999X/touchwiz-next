@@ -1,0 +1,13 @@
+[Unit]
+Description=goya: pick the display (KMS) card and the GPU for Xorg/Weston/Mesa
+After=systemd-udev-settle.service systemd-udevd.service
+Before=display-manager.service greetd.service sddm.service
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 50); do ls /sys/class/drm/card*-* >/dev/null 2>&1 && break; sleep 0.2; done'
+ExecStart=/usr/local/sbin/goya-drm-setup
+RemainAfterExit=yes
+
+[Install]
+WantedBy=graphical.target

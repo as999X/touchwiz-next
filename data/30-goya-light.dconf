@@ -1,0 +1,11 @@
+# Light defaults for every desktop on the tablet (dual Cortex-A9, 512 MB): no animated effects.
+# Users can switch them back on in each desktop's own settings.
+[org/cinnamon]
+desktop-effects=false
+desktop-effects-workspace=false
+desktop-effects-close=false
+desktop-effects-map=false
+desktop-effects-minimize=false
+
+[org/gnome/desktop/interface]
+enable-animations=false

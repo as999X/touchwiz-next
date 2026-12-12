@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Set wallpaper
+Exec=goya-wallpaper
+Icon=goya-wallpaper
+NoDisplay=true
+Categories=Settings;

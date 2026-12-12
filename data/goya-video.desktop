@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Video player
+Comment=Play videos
+Exec=goya-video %f
+Icon=goya-video
+Categories=AudioVideo;Video;Player;
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/3gpp;video/quicktime;
+StartupWMClass=goya-video

@@ -1,0 +1,17 @@
+#!/bin/sh
+# goya-firmware: at boot, copies the Marvell 88W8777 Wi-Fi/Bluetooth firmware from the tablet's own Android
+# partitions (eMMC, mounted read-only) when it is missing, then reloads the Wi-Fi and Bluetooth drivers.
+FW=/lib/firmware/mrvl/sd8777_uapsta.bin
+[ -s "$FW" ] && exit 0
+M=/run/goya-fw; mkdir -p "$M" /lib/firmware/mrvl
+for p in $(lsblk -lnpo NAME,TYPE /dev/mmcblk0 2>/dev/null | awk '$2=="part"{print $1}'); do
+	mount -o ro,noload "$p" "$M" 2>/dev/null || mount -o ro "$p" "$M" 2>/dev/null || continue
+	f=$(find "$M" -maxdepth 6 -name 'sd8777_uapsta*.bin' 2>/dev/null | head -1)
+	if [ -n "$f" ]; then cp "$(dirname "$f")"/sd8777* /lib/firmware/mrvl/ 2>/dev/null; cp "$f" "$FW"; echo "goya-firmware: copied $f from $p"; fi
+	umount "$M"
+	[ -s "$FW" ] && break
+done
+[ -s "$FW" ] || { echo "goya-firmware: sd8777_uapsta.bin not found on the eMMC"; exit 0; }
+modprobe -r btmrvl_sdio mwifiex_sdio 2>/dev/null; sleep 1
+modprobe mwifiex_sdio; sleep 2; modprobe btmrvl_sdio
+exit 0

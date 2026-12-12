@@ -1,0 +1,55 @@
+#!/bin/sh
+# tabwiz-update: brings everything on the tablet up to date (Wi-Fi needed; keep it plugged in).
+#   1. Debian: the system, the other desktops and every program (apt full-upgrade), and yt-dlp
+#   2. TouchWiz Next itself from its GitHub repository: the new code is built on the tablet and installed
+#      (REPO= in /etc/tabwiz/update.conf, or the git remote of /usr/local/src/goya-desktop)
+# The Samsung pictures, sounds and fonts stay as they are: they come from your own firmware, on the PC.
+#   sudo tabwiz-update            everything
+#   sudo tabwiz-update --system   only Debian (step 1)
+set -u
+[ "$(id -u)" = 0 ] || { echo "run it with sudo: sudo tabwiz-update"; exit 1; }
+LOG=/var/log/tabwiz-update.log; : > "$LOG"
+SRC=/usr/local/src/goya-desktop
+step() { echo; echo "=== $*"; }
+fail=0
+export DEBIAN_FRONTEND=noninteractive
+
+step "1/2 Debian packages"
+if apt-get update -o Dpkg::Progress-Fancy=0 >>"$LOG" 2>&1; then
+	apt-get -y -o Dpkg::Options::=--force-confold -o Dpkg::Progress-Fancy=0 full-upgrade 2>&1 | tee -a "$LOG" | grep -E "^(Setting up|Unpacking|E:)" | sed 's/^/    /'
+	apt-get -y autoremove --purge >>"$LOG" 2>&1 || true; apt-get clean
+	echo "    Debian: up to date"
+else echo "    could not reach the Debian servers (Wi-Fi?): see $LOG"; fail=1; fi
+command -v pip >/dev/null && { pip install --break-system-packages -q -U "yt-dlp[default]" >>"$LOG" 2>&1 && echo "    yt-dlp: $(/usr/local/bin/yt-dlp --version 2>/dev/null)"; }
+
+[ "${1:-}" = --system ] && exit $fail
+step "2/2 TouchWiz Next"
+REPO=""; [ -r /etc/tabwiz/update.conf ] && REPO=$(sed -n 's/^REPO=//p' /etc/tabwiz/update.conf | head -1)
+[ -z "$REPO" ] && [ -d "$SRC/.git" ] && REPO=$(git -C "$SRC" remote get-url origin 2>/dev/null || true)
+if [ -z "$REPO" ]; then
+	echo "    no repository known: put REPO=https://github.com/as999X/touchwiz-next in /etc/tabwiz/update.conf"
+	echo "    (or update the card from the PC: sudo bash debian4goya-install.sh (debian4goya))"; exit $fail
+fi
+command -v git >/dev/null || apt-get install -y --no-install-recommends git >>"$LOG" 2>&1
+NEW=$SRC.new; rm -rf "$NEW"
+if ! git clone -q --depth 1 "$REPO" "$NEW" >>"$LOG" 2>&1; then echo "    could not download $REPO (see $LOG)"; exit 1; fi
+OLDV=$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo "?"); NEWV=$(git -C "$NEW" rev-parse --short HEAD)
+if [ "$OLDV" = "$NEWV" ]; then echo "    already the newest ($NEWV)"; rm -rf "$NEW"; exit $fail; fi
+echo "    building $NEWV on the tablet (a few minutes)…"
+if (cd "$NEW" && meson setup build --prefix=/usr/local --buildtype=release >>"$LOG" 2>&1 && ninja -C build >>"$LOG" 2>&1); then
+	ninja -C "$NEW/build" install >>"$LOG" 2>&1
+	S=$NEW/system
+	for f in tabwiz-desktops tabwiz-setup-helper tabwiz-sys tabwiz-update goya-drm-setup goya-firmware goya-report goya-touch-calibrate goya-zram goya-perf goya-camera-share; do
+		[ -f "$S/$f" ] && install -m 755 "$S/$f" /usr/local/sbin/
+	done
+	[ -f "$S/goya-session" ] && install -m 755 "$S/goya-session" /usr/local/bin/
+	for f in "$S"/*.service; do [ -f "$f" ] && [ "$(basename "$f")" != tabwiz-expand.service ] && install -m 644 "$f" /etc/systemd/system/; done
+	[ -f "$NEW/data/tabwiz-firstboot" ] && install -m 755 "$NEW/data/tabwiz-firstboot" /usr/local/bin/
+	systemctl daemon-reload
+	rm -rf "$SRC.old"; mv "$SRC" "$SRC.old" 2>/dev/null; mv "$NEW" "$SRC"; rm -rf "$SRC.old"
+	echo "    TouchWiz Next: $OLDV -> $NEWV. Log out and in (or restart) to use it."
+else
+	echo "    the new version did not build: the tablet keeps $OLDV. The end of the log:"; tail -n 15 "$LOG" | sed 's/^/      /'
+	rm -rf "$NEW"; fail=1
+fi
+exit $fail

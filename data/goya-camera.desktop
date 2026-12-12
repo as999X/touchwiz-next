@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Camera
+Comment=Take pictures
+Exec=goya-camera
+Icon=goya-camera
+Categories=Graphics;Photography;
+StartupWMClass=goya-camera

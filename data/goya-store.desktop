@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Samsung Apps
+Name[ar]=المتجر
+Comment=Install apps
+Exec=goya-store
+Icon=goya-store
+Categories=System;PackageManager;

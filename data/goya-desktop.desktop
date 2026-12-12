@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=TouchWiz Next
+Comment=Light touch desktop for the Galaxy Tab 3 Lite
+Exec=/usr/local/bin/goya-desktop-session
+DesktopNames=Goya

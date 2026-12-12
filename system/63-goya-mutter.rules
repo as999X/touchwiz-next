@@ -1,0 +1,2 @@
+# GNOME (mutter) must use the panel (mmp-drm) for display; the Vivante GPU is render-only (etnaviv)
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="etnaviv", TAG+="mutter-device-ignore", ENV{MUTTER_DEVICE_IGNORE}="1"

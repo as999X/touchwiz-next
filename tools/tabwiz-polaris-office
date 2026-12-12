@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""tabwiz-polaris-office - dress LibreOffice as Polaris Office of the Galaxy Tab 2 (P3110), with the pictures imported
+from the user's own firmware (ics-polarisofficetablet). Nothing of Samsung is shipped: the pictures are only read from
+the import folder and copied into this LibreOffice. Run as root after goya-import-touchwiz (the installer does it).
+
+  tabwiz-polaris-office [TOUCHWIZ_DIR]      default /usr/local/share/goya/touchwiz
+
+Makes:
+  /usr/lib/libreoffice/share/config/images_polaris.zip   the Colibre icon theme with Polaris pictures over it
+  /usr/lib/libreoffice/share/registry/tabwiz-polaris.xcd  icon theme "polaris" as the default
+  /usr/share/themes/TabWiz-Polaris/gtk-3.0/gtk.css        the Polaris colours (the Word blue bar) for LibreOffice only
+  /usr/local/share/applications/libreoffice-*.desktop     LibreOffice started with that GTK theme
+"""
+import io, os, re, sys, zipfile
+
+TW = sys.argv[1] if len(sys.argv) > 1 else '/usr/local/share/goya/touchwiz'
+PO = os.path.join(TW, 'ics-polarisofficetablet')
+LO = next((d for d in ('/usr/lib/libreoffice', '/opt/libreoffice') if os.path.isdir(d)), None)
+# LibreOffice command (cmd/sc_NAME.png, cmd/lc_NAME.png, cmd/32/NAME.png) -> Polaris picture
+MAP = {
+    'save': 'actionbar_ico_save_normal', 'saveas': 'edit_more_icon_saveas', 'undo': 'actionbar_ico_undo_normal', 'redo': 'actionbar_ico_redo_normal',
+    'open': 'ico_file_folder_opened_normal', 'openfromwriter': 'ico_file_folder_opened_normal', 'openfromcalc': 'ico_file_folder_opened_normal',
+    'adddirect': 'actionbar_ico_newfile', 'newdoc': 'actionbar_ico_newfile', 'addname': 'actionbar_ico_newfile',
+    'searchdialog': 'actionbar_ico_find', 'finddialog': 'actionbar_ico_find', 'navigator': 'edit_more_icon_contents',
+    'zoom': 'actionbar_ico_zoom', 'zoomoptimal': 'actionbar_ico_fit_to_width', 'zoompage': 'actionbar_ico_fit_to_page', 'zoompagewidth': 'actionbar_ico_fit_to_width',
+    'presentation': 'actionbar_ico_slideshow_normal', 'presentationcurrentslide': 'actionbar_ico_slideshow_normal',
+    'print': 'edit_more_icon_print', 'printdefault': 'edit_more_icon_print', 'exportdirecttopdf': 'edit_more_icon_pdfexport', 'exporttopdf': 'edit_more_icon_pdfexport',
+    'helpindex': 'edit_more_icon_help', 'optionstreedialog': 'edit_more_icon_preferences',
+    'insertgraphic': 'edit_insert_icon_gallery', 'inserttable': 'edit_insert_icon_table', 'hyperlinkdialog': 'edit_insert_icon_hyperlink',
+    'inserthyperlink': 'edit_insert_icon_hyperlink', 'insertobjectchart': 'edit_insert_icon_chart', 'drawtext': 'edit_insert_icon_textbox', 'text': 'edit_insert_icon_textbox',
+    'basicshapes': 'edit_insert_icon_shape', 'insertbookmark': 'edit_insert_icon_bookmark', 'freeline_unfilled': 'edit_insert_icon_free_form_line',
+    'copy': 'ico_menu_copy', 'paste': 'ico_menu_paste', 'delete': 'ico_menu_delete',
+    'sortascending': 'ico_ascending_normal', 'sortdescending': 'ico_descending_normal', 'datafilterautofilter': 'edit_more_icon_filter',
+    'freezepanes': 'edit_more_icon_freeze', 'calculate': 'edit_more_icon_recalculation', 'protect': 'edit_more_icon_protectworksheet',
+    'insertannotation': 'edit_more_icon_annotation', 'shownote': 'edit_more_icon_viewmemo',
+    'insertrowsbefore': 'edit_insert_icon_cell_above', 'insertrowsafter': 'edit_insert_icon_cell_below', 'insertcolumnsbefore': 'edit_insert_icon_cell_left',
+    'insertcolumnsafter': 'edit_insert_icon_cell_right', 'insertrows': 'edit_insert_icon_row', 'insertcolumns': 'edit_insert_icon_column', 'insertcell': 'edit_insert_icon_cells',
+    'deleterows': 'ico_context_delete_rows_normal', 'deletecolumns': 'ico_context_delete_columns_normal',
+    'bold': 'panel_icon_font_effect01_normal', 'italic': 'panel_icon_font_effect02_normal', 'underline': 'panel_icon_font_effect03_normal',
+    'strikeout': 'panel_icon_font_effect04_normal', 'outlinefont': 'panel_icon_font_effect05_normal', 'shadowed': 'panel_icon_font_effect06_normal',
+    'superscript': 'panel_icon_font_effect09_normal', 'subscript': 'panel_icon_font_effect10_normal',
+    'leftpara': 'panel_icon_alignment_01_normal', 'centerpara': 'panel_icon_alignment_02_normal', 'rightpara': 'panel_icon_alignment_03_normal',
+    'justifypara': 'panel_icon_alignment_04_normal', 'alignleft': 'panel_icon_alignment_01_normal', 'alignhorizontalcenter': 'panel_icon_alignment_02_normal',
+    'alignright': 'panel_icon_alignment_03_normal', 'alignblock': 'panel_icon_alignment_04_normal',
+    'defaultbullet': 'panel_icon_bullet01_normal', 'defaultnumbering': 'panel_icon_numbering01_normal',
+    'decrementindent': 'panel_icon_indent_01_normal', 'incrementindent': 'panel_icon_indent_02_normal',
+    'color': 'icon_panel_font_color', 'fontcolor': 'icon_panel_font_color', 'backcolor': 'icon_panel_highlighter', 'charbackcolor': 'icon_panel_highlighter',
+    'backgroundcolor': 'icon_panel_fill', 'fillcolor': 'icon_panel_fill', 'setborderstyle': 'icon_panel_border', 'linestyle': 'icon_panel_line',
+    'insertobjectchartfromfile': 'ico_chart_vbar', 'diagramtype': 'ico_chart_vbar',
+    'rotateleft': 'ico_rotate_left90_normal', 'rotateright': 'ico_rotate_right90_normal', 'mirror': 'ico_rotate_bilateral_symmetry_normal',
+    'mirrorvert': 'ico_rotate_vertical_symmetry_normal', 'flipvertical': 'ico_rotate_vertical_symmetry_normal', 'fliphorizontal': 'ico_rotate_bilateral_symmetry_normal',
+    'pagedialog': 'edit_more_icon_pagelayout', 'pageformatdialog': 'edit_more_icon_pagelayout', 'insertpagebreak': 'edit_more_icon_pagelayout',
+}
+
+def pic(n):
+    p = os.path.join(PO, n + '.png')
+    return p if os.path.exists(p) else None
+
+def scaled(path, size):
+    from PIL import Image
+    im = Image.open(path).convert('RGBA')
+    bb = im.getbbox()
+    if bb: im = im.crop(bb)      # the Polaris pictures have wide transparent margins: use the drawing itself
+    w, h = im.size; k = min((size - 2) / w, (size - 2) / h)
+    im = im.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
+    out = Image.new('RGBA', (size, size), (0, 0, 0, 0)); out.paste(im, ((size - im.width) // 2, (size - im.height) // 2), im)
+    b = io.BytesIO(); out.save(b, 'PNG'); return b.getvalue()
+
+def icon_theme():
+    base = os.path.join(LO, 'share/config/images_colibre.zip')
+    if not os.path.exists(base): print('  no Colibre icon theme in', LO); return False
+    new = {}
+    for cmd, n in MAP.items():
+        p = pic(n)
+        if not p: continue
+        new['cmd/sc_%s.png' % cmd] = scaled(p, 16); new['cmd/lc_%s.png' % cmd] = scaled(p, 24); new['cmd/32/%s.png' % cmd] = scaled(p, 32)
+    dst = os.path.join(LO, 'share/config/images_polaris.zip')
+    with zipfile.ZipFile(base) as zin, zipfile.ZipFile(dst + '.tmp', 'w', zipfile.ZIP_DEFLATED) as zout:
+        for it in zin.infolist():
+            if it.filename in new: continue
+            data = zin.read(it.filename)
+            if it.filename == 'links.txt':   # a link would send a replaced picture back to Colibre's
+                data = b'\n'.join(l for l in data.split(b'\n') if l.split(b' ')[0].decode('utf-8', 'replace') not in new)
+            zout.writestr(it, data)
+        for k, v in new.items(): zout.writestr(k, v)
+    os.replace(dst + '.tmp', dst)
+    print('  LibreOffice icon theme polaris: %d Polaris pictures' % (len(new) // 3))
+    return True
+
+XCD = '''<?xml version="1.0" encoding="UTF-8"?>
+<oor:data xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:oor="http://openoffice.org/2001/registry">
+<dependency file="main"/>
+<oor:component-data xmlns:install="http://openoffice.org/2004/installation" oor:name="Common" oor:package="org.openoffice.Office">
+ <node oor:name="Misc">
+  <prop oor:name="SymbolStyle" oor:op="fuse"><value>polaris</value></prop>
+  <prop oor:name="FirstRun" oor:op="fuse"><value>false</value></prop>
+ </node>
+</oor:component-data>
+</oor:data>
+'''
+
+def gtk_theme():
+    """the Polaris Office colours: the blue Word bar over the toolbars, light grey panels, blue selection"""
+    bar = pic('actionbar_bg_word')
+    d = '/usr/share/themes/TabWiz-Polaris/gtk-3.0'; os.makedirs(d, exist_ok=True)
+    if bar:
+        import shutil; shutil.copyfile(bar, os.path.join(d, 'bar.png'))
+    css = ['@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained.css");',
+           'menubar, toolbar, .toolbar { background: #2b6cb5 %s; color: #ffffff; border: none; box-shadow: none; }' % ('url("bar.png") repeat-x' if bar else ''),
+           'menubar > menuitem { color: #ffffff; } menubar > menuitem:hover { background: rgba(255,255,255,0.2); }',
+           'toolbar button, toolbar togglebutton { color: #ffffff; }',
+           'window, dialog { background: #ececec; }',
+           'selection, *:selected, menuitem:hover { background-color: #3a8fd8; color: #ffffff; }',
+           'statusbar { background: #dcdcdc; }']
+    open(os.path.join(d, 'gtk.css'), 'w').write('\n'.join(css) + '\n')
+    open(os.path.join(os.path.dirname(d), 'index.theme'), 'w').write('[Desktop Entry]\nType=X-GNOME-Metatheme\nName=TabWiz-Polaris\n\n[X-GNOME-Metatheme]\nGtkTheme=TabWiz-Polaris\n')
+
+def desktop_files():
+    n = 0
+    for app in ('writer', 'calc', 'impress', 'draw', 'startcenter'):
+        src = '/usr/share/applications/libreoffice-%s.desktop' % app
+        if not os.path.exists(src): continue
+        t = open(src, encoding='utf-8').read()
+        t = re.sub(r'(?m)^Exec=env GTK_THEME=TabWiz-Polaris SAL_USE_VCLPLUGIN=gtk3 ', 'Exec=', t)   # 0.12 starters
+        t = re.sub(r'(?m)^Exec=(?!tabwiz-lo-polaris )', 'Exec=tabwiz-lo-polaris ', t)
+        os.makedirs('/usr/local/share/applications', exist_ok=True)
+        open('/usr/local/share/applications/libreoffice-%s.desktop' % app, 'w', encoding='utf-8').write(t); n += 1
+    print('  LibreOffice starters with the Polaris colours: %d' % n)
+
+WRAP = '''#!/bin/sh
+# tabwiz-lo-polaris COMMAND...: LibreOffice in the Polaris Office look. The icon theme is also put into the user's
+# own settings (a profile made before TabWizDE, or by another LibreOffice, keeps its own icon theme otherwise).
+R="$HOME/.config/libreoffice/4/user/registrymodifications.xcu"
+if [ -f "$R" ] && ! grep -q 'SymbolStyle.*polaris' "$R"; then
+	sed -i '/oor:name="SymbolStyle"/d' "$R"
+	sed -i 's|</oor:items>|<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="SymbolStyle" oor:op="fuse"><value>polaris</value></prop></item>\\n</oor:items>|' "$R"
+fi
+export GTK_THEME=TabWiz-Polaris SAL_USE_VCLPLUGIN=gtk3
+exec "$@"
+'''
+
+def main():
+    if not LO: print('  LibreOffice is not installed: nothing to do'); return 0
+    if not os.path.isdir(PO): print('  no ics-polarisofficetablet in', TW, '(import the firmware first)'); return 0
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        print('  python3-pil is missing'); return 1
+    if icon_theme():
+        open(os.path.join(LO, 'share/registry/tabwiz-polaris.xcd'), 'w').write(XCD)
+    gtk_theme()
+    open('/usr/local/bin/tabwiz-lo-polaris', 'w').write(WRAP); os.chmod('/usr/local/bin/tabwiz-lo-polaris', 0o755)
+    desktop_files()
+    return 0
+
+if __name__ == '__main__':
+    sys.exit(main())

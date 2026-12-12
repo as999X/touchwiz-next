@@ -1,0 +1,4 @@
+# Zinitix BT532 reports portrait coordinates (600x1024, origin top-left with the home button at the bottom);
+# the panel scans out landscape 1024x600. Map the touch onto the panel's native orientation for libinput
+# (Xorg, KWin, phoc): x' = y, y' = 1 - x. Compositors that rotate the output rotate the touch with it.
+ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="Zinitix Capacitive TouchScreen", ENV{LIBINPUT_CALIBRATION_MATRIX}="0 1 0 -1 0 1"

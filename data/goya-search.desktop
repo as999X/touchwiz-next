@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Search
+Name[ar]=بحث
+Comment=Find apps and search the web
+Exec=goya-search
+Icon=goya-search
+Categories=Utility;

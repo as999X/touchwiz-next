@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Restart
+Comment=TabWizDE: Restart (also when Phosh's own menu does not offer it)
+Icon=system-reboot
+Exec=sh -c 'systemctl reboot'
+Terminal=false
+OnlyShowIn=Phosh;GNOME;
+Categories=System;

@@ -1,0 +1,111 @@
+#!/bin/sh
+# tabwiz-pkg: TabWizDE's installer speaks Debian (apt-get install, dpkg-query, systemctl). On Arch, openSUSE, Alpine
+# and Void this stand-in (linked as apt-get / apt-cache / dpkg-query, and systemctl where there is no systemd)
+# installs the same software under the distribution's own package names, so every distribution gets the same
+# TabWizDE. A name with no counterpart is skipped and logged in /var/log/tabwiz-pkg.log.
+#   tabwiz-pkg --services ROOT   makes the OpenRC / runit services of the tablet in ROOT
+PM=""
+for p in pacman zypper apk xbps-install apt-get.real; do command -v $p >/dev/null 2>&1 && { PM=$p; break; }; done
+LOG=/var/log/tabwiz-pkg.log
+map() {   # a Debian name -> the names here ("" = nothing needed / not available)
+	d=$1
+	case "$PM" in
+	pacman) case "$d" in
+		build-essential) echo base-devel;; pkg-config) echo pkgconf;; ninja-build) echo ninja;;
+		libwlroots-0.18-dev) echo wlroots0.18;; libwayland-dev) echo wayland;; wayland-protocols) echo wayland-protocols;;
+		libxkbcommon-dev) echo libxkbcommon;; libcairo2-dev) echo cairo;; libpango1.0-dev) echo pango;; libgdk-pixbuf-2.0-dev) echo gdk-pixbuf2;;
+		libdrm-dev) echo libdrm;; libpixman-1-dev) echo pixman;; libxcb1-dev) echo libxcb;; libcurl4-openssl-dev) echo curl;; libjson-c-dev) echo json-c;;
+		libjpeg-dev) echo libjpeg-turbo;; libvterm-dev) echo libvterm;; libgstreamer1.0-dev) echo gstreamer;; libgstreamer-plugins-base1.0-dev) echo gst-plugins-base-libs;;
+		gstreamer1.0-plugins-base) echo gst-plugins-base;; gstreamer1.0-plugins-good) echo gst-plugins-good;; gstreamer1.0-plugins-bad) echo gst-plugins-bad;;
+		gstreamer1.0-libav) echo gst-libav;; gstreamer1.0-pipewire) echo gst-plugin-pipewire;; gstreamer1.0-pulseaudio) echo gst-plugins-good;; gstreamer1.0-tools) echo gstreamer;;
+		gstreamer1.0-gtk3) echo gst-plugin-gtk;; gstreamer1.0-x) echo gst-plugins-base;; gir1.2-*) echo "";;
+		python3-gi|python3-gi-cairo) echo python-gobject;; python3-pil) echo python-pillow;; python3-pip) echo python-pip;; python3-telethon) echo "";; python3-python-socks) echo python-pysocks;;
+		gir1.2-webkit2-4.1) echo webkit2gtk-4.1;; libnotify-bin) echo libnotify;; fonts-roboto) echo ttf-roboto;; fonts-noto-core|fonts-noto-ui-extra) echo noto-fonts;;
+		fonts-noto-cjk) echo noto-fonts-cjk;; fonts-noto-color-emoji) echo noto-fonts-emoji;; fonts-cantarell) echo cantarell-fonts;; dconf-cli) echo dconf;;
+		pipewire-bin|pipewire-alsa|libspa-0.2-modules) echo pipewire;; pulseaudio-utils) echo libpulse;; alsa-utils) echo alsa-utils;; alsa-ucm-conf) echo alsa-ucm-conf;;
+		xwayland) echo xorg-xwayland;; webp-pixbuf-loader) echo webp-pixbuf-loader;; sound-theme-freedesktop) echo sound-theme-freedesktop;; desktop-base) echo "";;
+		libreoffice-*) echo libreoffice-fresh;; plymouth-label|plymouth-themes) echo plymouth;; grub-common) echo grub;; i2c-tools) echo i2c-tools;;
+		retroarch) echo retroarch;; libretro-nestopia) echo libretro-nestopia;; libretro-snes9x) echo libretro-snes9x;; libretro-gambatte) echo libretro-gambatte;;
+		libretro-mgba) echo libretro-mgba;; libretro-genesisplusgx) echo libretro-genesis-plus-gx;; openjdk-*-jre-headless|default-jre-headless) echo jre-openjdk-headless;;
+		*) echo "$d";; esac;;
+	zypper) case "$d" in
+		build-essential) echo "gcc make";; pkg-config) echo pkgconf;; ninja-build) echo ninja;; libwlroots-0.18-dev) echo wlroots-devel;;
+		libwayland-dev) echo wayland-devel;; libxkbcommon-dev) echo libxkbcommon-devel;; libcairo2-dev) echo cairo-devel;; libpango1.0-dev) echo pango-devel;;
+		libgdk-pixbuf-2.0-dev) echo gdk-pixbuf-devel;; libdrm-dev) echo libdrm-devel;; libpixman-1-dev) echo libpixman-1-0-devel;; libxcb1-dev) echo libxcb-devel;;
+		libcurl4-openssl-dev) echo libcurl-devel;; libjson-c-dev) echo libjson-c-devel;; libjpeg-dev) echo libjpeg8-devel;; libvterm-dev) echo libvterm-devel;;
+		libgstreamer1.0-dev) echo gstreamer-devel;; libgstreamer-plugins-base1.0-dev) echo gstreamer-plugins-base-devel;;
+		gstreamer1.0-plugins-*) echo "gstreamer-plugins-${d#gstreamer1.0-plugins-}";; gstreamer1.0-libav) echo gstreamer-plugins-libav;; gstreamer1.0-pipewire) echo pipewire-gstreamer;;
+		gstreamer1.0-*) echo gstreamer-plugins-good;; gir1.2-webkit2-4.1) echo "webkit2gtk3-soup2-devel typelib-1_0-WebKit2-4_1";; gir1.2-*) echo "";;
+		python3-gi|python3-gi-cairo) echo "python3-gobject python3-gobject-cairo";; python3-pil) echo python3-Pillow;; python3-*) echo "$d";;
+		libnotify-bin) echo libnotify-tools;; fonts-roboto) echo google-roboto-fonts;; fonts-noto-*) echo noto-sans-fonts;; fonts-cantarell) echo cantarell-fonts;;
+		dconf-cli) echo dconf;; pipewire-bin|pipewire-alsa|libspa-0.2-modules) echo pipewire;; pulseaudio-utils) echo pulseaudio-utils;; xwayland) echo xwayland;;
+		libreoffice-*) echo "libreoffice-${d#libreoffice-}";; plymouth-label|plymouth-themes) echo plymouth-theme-spinner;; grub-common) echo grub2;; desktop-base) echo "";;
+		retroarch|libretro-*) echo "";; openjdk-*-jre-headless|default-jre-headless) echo java-21-openjdk-headless;; *) echo "$d";; esac;;
+	apk) case "$d" in
+		build-essential) echo build-base;; pkg-config) echo pkgconf;; ninja-build) echo samurai;; libwlroots-0.18-dev) echo wlroots0.18-dev;;
+		lib*-dev) n=${d#lib}; n=${n%-dev}; case "$n" in wayland) echo wayland-dev;; xkbcommon) echo libxkbcommon-dev;; cairo2) echo cairo-dev;; pango1.0) echo pango-dev;;
+			gdk-pixbuf-2.0) echo gdk-pixbuf-dev;; drm) echo libdrm-dev;; pixman-1) echo pixman-dev;; xcb1) echo libxcb-dev;; curl4-openssl) echo curl-dev;; json-c) echo json-c-dev;;
+			jpeg) echo libjpeg-turbo-dev;; vterm) echo libvterm-dev;; gstreamer1.0) echo gstreamer-dev;; gstreamer-plugins-base1.0) echo gst-plugins-base-dev;; *) echo "$n-dev";; esac;;
+		gstreamer1.0-plugins-*) echo "gst-plugins-${d#gstreamer1.0-plugins-}";; gstreamer1.0-libav) echo gst-libav;; gstreamer1.0-pipewire) echo pipewire-gstreamer;; gstreamer1.0-tools) echo gstreamer-tools;;
+		gstreamer1.0-*) echo gst-plugins-good;; gir1.2-webkit2-4.1) echo webkit2gtk-4.1;; gir1.2-*) echo "";; python3-gi|python3-gi-cairo) echo py3-gobject3;; python3-pil) echo py3-pillow;;
+		python3-pip) echo py3-pip;; python3-*) echo "py3-${d#python3-}";; libnotify-bin) echo libnotify;; fonts-roboto) echo font-roboto;; fonts-noto-color-emoji) echo font-noto-emoji;;
+		fonts-noto-cjk) echo font-noto-cjk;; fonts-noto-*) echo font-noto;; fonts-cantarell) echo font-cantarell;; dconf-cli) echo dconf;; pipewire-bin|libspa-0.2-modules) echo pipewire;;
+		pipewire-alsa) echo pipewire-alsa;; pulseaudio-utils) echo pulseaudio-utils;; xwayland) echo xwayland;; libreoffice-*) echo libreoffice;; plymouth-*) echo "";;
+		grub-common) echo grub;; desktop-base|sudo) echo "$([ "$d" = sudo ] && echo sudo)";; libretro-*) echo "";; openjdk-*-jre-headless|default-jre-headless) echo openjdk21-jre-headless;; *) echo "$d";; esac;;
+	xbps-install) case "$d" in
+		build-essential) echo base-devel;; pkg-config) echo pkg-config;; ninja-build) echo ninja;; libwlroots-0.18-dev) echo wlroots0.18-devel;;
+		lib*-dev) n=${d#lib}; n=${n%-dev}; case "$n" in wayland) echo wayland-devel;; xkbcommon) echo libxkbcommon-devel;; cairo2) echo cairo-devel;; pango1.0) echo pango-devel;;
+			gdk-pixbuf-2.0) echo gdk-pixbuf-devel;; drm) echo libdrm-devel;; pixman-1) echo pixman-devel;; xcb1) echo libxcb-devel;; curl4-openssl) echo libcurl-devel;; json-c) echo json-c-devel;;
+			jpeg) echo libjpeg-turbo-devel;; vterm) echo libvterm-devel;; gstreamer1.0) echo gstreamer1-devel;; gstreamer-plugins-base1.0) echo gst-plugins-base1-devel;; *) echo "$n-devel";; esac;;
+		gstreamer1.0-plugins-*) echo "gst-plugins-${d#gstreamer1.0-plugins-}1";; gstreamer1.0-libav) echo gst-libav;; gstreamer1.0-pipewire) echo gstreamer1-pipewire;; gstreamer1.0-*) echo gst-plugins-good1;;
+		gir1.2-webkit2-4.1) echo libwebkit2gtk41;; gir1.2-*) echo "";; python3-gi|python3-gi-cairo) echo python3-gobject;; python3-pil) echo python3-Pillow;; libnotify-bin) echo libnotify;;
+		fonts-roboto) echo font-roboto;; fonts-noto-*) echo noto-fonts-ttf;; fonts-cantarell) echo cantarell-fonts;; dconf-cli) echo dconf;; pipewire-*|libspa-0.2-modules) echo pipewire;;
+		xwayland) echo xorg-server-xwayland;; libreoffice-*) echo libreoffice;; plymouth-*) echo plymouth;; grub-common) echo grub;; desktop-base) echo "";; libretro-*) echo "";;
+		openjdk-*-jre-headless|default-jre-headless) echo openjdk21-jre;; *) echo "$d";; esac;;
+	esac
+}
+inst() {
+	ok=0
+	for d in "$@"; do for n in $(map "$d"); do
+		case "$PM" in
+		pacman) pacman -S --noconfirm --needed "$n" >/dev/null 2>&1 ;;
+		zypper) zypper --non-interactive install --no-recommends "$n" >/dev/null 2>&1 ;;
+		apk) apk add --no-cache "$n" >/dev/null 2>&1 ;;
+		xbps-install) xbps-install -y "$n" >/dev/null 2>&1 ;;
+		esac || { echo "$(date +%F) not installed: $d -> $n" >> $LOG; ok=1; }
+	done; done
+	return $ok
+}
+services() {   # OpenRC (Alpine) or runit (Void): the tablet's start-up jobs, from the systemd units
+	R=$1
+	for s in goya-drm-setup goya-firmware goya-touch-calibrate goya-zram goya-perf; do
+		if [ -d "$R/etc/init.d" ] && [ ! -d "$R/etc/runit" ]; then
+			printf '#!/sbin/openrc-run\ndescription="TabWizDE %s"\ncommand=/usr/local/sbin/%s\ndepend() { need localmount; before display-manager greetd; }\nstart() { ebegin "%s"; %s; eend 0; }\n' "$s" "$s" "$s" "/usr/local/sbin/$s" > "$R/etc/init.d/$s"
+			chmod 755 "$R/etc/init.d/$s"; chroot "$R" rc-update add "$s" default >/dev/null 2>&1 || true
+		else
+			mkdir -p "$R/etc/sv/$s"; printf '#!/bin/sh\n/usr/local/sbin/%s\nexec chpst -b %s pause\n' "$s" "$s" > "$R/etc/sv/$s/run"; chmod 755 "$R/etc/sv/$s/run"
+			ln -sf "/etc/sv/$s" "$R/etc/runit/runsvdir/default/$s"
+		fi
+	done
+}
+me=$(basename "$0")
+[ "$1" = --services ] && { services "$2"; exit 0; }
+case "$me" in
+apt-get)
+	case "$1" in
+	update) case "$PM" in pacman) pacman -Sy >/dev/null 2>&1;; zypper) zypper --non-interactive refresh >/dev/null 2>&1;; apk) apk update >/dev/null 2>&1;; xbps-install) xbps-install -S >/dev/null 2>&1;; esac; exit 0;;
+	install) shift; set -- $(for a in "$@"; do case "$a" in -*) ;; *) echo "$a";; esac; done); inst "$@"; exit $?;;
+	purge|remove|autoremove|clean) exit 0;;
+	*) exit 0;;
+	esac;;
+apt-cache) [ "$1" = show ] && [ -n "$(map "$2")" ] && exit 0; exit 1;;
+dpkg-query) exit 1;;   # "is it installed?" - the installer then installs it, which is harmless
+systemctl)   # no systemd here (Alpine: OpenRC, Void: runit): enable / disable / mask become the native ones
+	case "$1" in
+	enable) shift; for s in "$@"; do case "$s" in --*) continue;; esac; s=${s%.service}
+		[ -x /etc/init.d/$s ] && rc-update add "$s" default >/dev/null 2>&1; [ -d /etc/sv/$s ] && ln -sf /etc/sv/$s /etc/runit/runsvdir/default/; done;;
+	disable|mask) shift; for s in "$@"; do case "$s" in --*) continue;; esac; s=${s%.service}
+		rc-update del "$s" >/dev/null 2>&1; rm -f /etc/runit/runsvdir/default/$s; done;;
+	esac; exit 0;;
+*) inst "$@";;
+esac

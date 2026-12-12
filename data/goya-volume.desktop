@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Volume
+Exec=goya-volume
+Icon=audio-volume-high
+NoDisplay=true
+Categories=Settings;

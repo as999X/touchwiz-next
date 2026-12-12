@@ -1,0 +1,8 @@
+#!/bin/sh
+# goya-light: hides CPU-hungry background helpers that a tablet does not need (printer notifications).
+# Idempotent. Hidden=true only; nothing is removed, and the entries can be shown again by deleting those lines.
+for f in /etc/xdg/autostart/*[Pp]rint*.desktop; do
+	[ -f "$f" ] || continue
+	grep -q '^Hidden=true' "$f" || printf '\nHidden=true\nX-GNOME-Autostart-enabled=false\n' >> "$f"
+	echo "hidden: $(basename "$f")"
+done

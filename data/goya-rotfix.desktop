@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TouchWiz Next upright portrait
+Comment=Phosh: portrait at 90 degrees on this landscape screen
+Exec=sh -c 'pgrep -x phoc >/dev/null && exec /usr/local/bin/goya-rotfix'
+OnlyShowIn=Phosh;GNOME;
+NoDisplay=true
+X-GNOME-Autostart-Phase=Applications

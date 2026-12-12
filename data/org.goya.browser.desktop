@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Internet
+Comment=Browse the web
+Exec=goya-browser %u
+Icon=goya-browser
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;

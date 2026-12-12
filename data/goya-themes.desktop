@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Themes
+Comment=Icon packs, themes and wallpapers from gnome-look.org
+Exec=goya-themes
+Icon=goya-themes
+Categories=Settings;DesktopSettings;
+StartupWMClass=goya-themes

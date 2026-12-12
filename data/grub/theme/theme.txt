@@ -1,0 +1,41 @@
+# TabWizDE start menu (GRUB): black like the Galaxy Tab 2 start, the SAMSUNG logo of the user's own boot animation,
+# the choices in a list with the TouchWiz blue. logo.png and the fonts are made by the installer from the user's
+# files (tools/tabwiz-make-grub-theme); nothing of Samsung is shipped with TabWizDE.
+title-text: ""
+desktop-color: "#000000"
+terminal-font: "Roboto Regular 16"
+terminal-box: "term_*.png"
+
++ image {
+	left = 50%-@LOGO_W2@
+	top = 20%
+	file = "logo.png"
+}
++ boot_menu {
+	left = 50%-230
+	width = 460
+	top = 46%
+	height = 40%
+	item_font = "Roboto Regular 20"
+	item_color = "#b8b8b8"
+	selected_item_font = "Roboto Regular 20"
+	selected_item_color = "#ffffff"
+	item_height = 44
+	item_padding = 14
+	item_spacing = 4
+	selected_item_pixmap_style = "sel_*.png"
+	scrollbar = false
+}
++ progress_bar {
+	id = "__timeout__"
+	left = 50%-230
+	width = 460
+	top = 90%
+	height = 20
+	font = "Roboto Regular 14"
+	text_color = "#8a8a8a"
+	fg_color = "#33b5e5"
+	bg_color = "#141414"
+	border_color = "#141414"
+	text = "@TIMEOUT_NOTIFICATION_SHORT@"
+}

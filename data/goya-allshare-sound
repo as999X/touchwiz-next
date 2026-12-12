@@ -1,0 +1,23 @@
+#!/bin/sh
+# goya-allshare-sound on|off [SINK]: while AllShare Play shares, the tablet's sound goes to the TV or PC only
+# (a sink of its own that the viewers' browsers play); off puts everything back on the tablet's speaker.
+S=${2:-tabwiz_allshare}; ST=${XDG_RUNTIME_DIR:-/tmp}/$S.prev
+command -v pactl >/dev/null && pactl info >/dev/null 2>&1 || exit 0
+case "$1" in
+on)
+	pactl list short sinks 2>/dev/null | cut -f2 | grep -qx "$S" || pactl load-module module-null-sink sink_name="$S" sink_properties=device.description=AllShare_Play >/dev/null
+	[ "$S" = tabwiz_allshare ] || exit 0   # a second desktop's sink: only for its own apps (PULSE_SINK)
+	[ -f "$ST" ] || pactl get-default-sink > "$ST"
+	pactl set-default-sink "$S"
+	pactl list short sink-inputs | cut -f1 | while read -r i; do pactl move-sink-input "$i" "$S" 2>/dev/null; done ;;
+off)
+	if [ "$S" = tabwiz_allshare ]; then
+		P=$(cat "$ST" 2>/dev/null); rm -f "$ST"
+		if [ -n "$P" ] && [ "$P" != "$S" ]; then
+			pactl set-default-sink "$P"
+			pactl list short sink-inputs | cut -f1 | while read -r i; do pactl move-sink-input "$i" "$P" 2>/dev/null; done
+		fi
+	fi
+	pactl list short modules | grep "sink_name=$S" | cut -f1 | while read -r m; do pactl unload-module "$m"; done ;;
+esac
+exit 0

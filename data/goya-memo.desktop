@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Memo
+Comment=Notes and text files
+Exec=goya-memo %f
+Icon=goya-memo
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/x-log;text/csv;text/markdown;text/x-csrc;text/x-chdr;text/x-python;application/x-shellscript;application/json;application/xml;text/xml;

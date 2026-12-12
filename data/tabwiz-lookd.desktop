@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TouchWiz Next look
+Comment=Tells TabWizDE's apps to keep their TouchWiz look on this desktop (only when chosen in TouchWiz Next's Settings)
+Exec=tabwiz-lookd --login
+NoDisplay=true
+X-GNOME-Autostart-Phase=Initialization
+X-KDE-autostart-phase=1

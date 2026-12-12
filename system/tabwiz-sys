@@ -1,0 +1,15 @@
+#!/bin/sh
+# tabwiz-sys: the few system settings the Settings app changes (sudo, no password, for the sudo group).
+# Every value is checked here; nothing else is accepted.
+#   tabwiz-sys zram PCT ALGO      PCT 100|150|200|300|400, ALGO zstd|lz4|lzo
+set -u
+case "${1:-}" in
+zram)
+	case "${2:-}" in 100|150|200|300|400) ;; *) echo "bad size"; exit 2 ;; esac
+	case "${3:-}" in zstd|lz4|lzo) ;; *) echo "bad algorithm"; exit 2 ;; esac
+	mkdir -p /etc/tabwiz; printf 'ZRAM_PCT=%s\nZRAM_ALGO=%s\n' "$2" "$3" > /etc/tabwiz/zram.conf
+	# applied now when the swap can be emptied into RAM, otherwise at the next start
+	used=$(awk '$1=="/dev/zram0"{print $4}' /proc/swaps); free=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
+	if [ -z "$used" ] || [ "$used" -lt "$free" ]; then /usr/local/sbin/goya-zram restart >/dev/null 2>&1 && echo now || echo boot; else echo boot; fi ;;
+*) echo "usage: tabwiz-sys zram PCT ALGO"; exit 2 ;;
+esac

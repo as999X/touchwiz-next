@@ -1,0 +1,11 @@
+[Unit]
+Description=TabWizDE: grow the system to the whole card (first start of a flashed image)
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+ConditionPathExists=/usr/local/sbin/tabwiz-expand
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tabwiz-expand
+[Install]
+WantedBy=sysinit.target

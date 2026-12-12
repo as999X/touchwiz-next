@@ -1,0 +1,23 @@
+# Goya boot screen: the Samsung boot animation (frames made by the installer from the user's own bootanimation.zip).
+# part0 plays once, part1 loops; frames are loaded one at a time to keep memory low on the 1 GB tablet.
+# Landscape screens use p*.png, portrait (native) screens the turned r*.png frames.
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+N0 = __N0__;
+N1 = __N1__;
+frame = 0;
+tick = 0;
+spr = Sprite();
+if (Window.GetWidth() < Window.GetHeight()) pre = "r"; else pre = "p";
+fun refresh_cb() {
+    tick++;
+    if (tick % 2) return;
+    if (frame < N0) name = pre + "0-" + frame + ".png";
+    else name = pre + "1-" + ((frame - N0) % N1) + ".png";
+    img = Image(name);
+    spr.SetImage(img);
+    spr.SetX(Window.GetX() + (Window.GetWidth() - img.GetWidth()) / 2);
+    spr.SetY(Window.GetY() + (Window.GetHeight() - img.GetHeight()) / 2);
+    frame++;
+}
+Plymouth.SetRefreshFunction(refresh_cb);

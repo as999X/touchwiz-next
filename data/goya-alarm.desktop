@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Alarm
+Comment=Alarms
+Exec=goya-alarm
+Icon=goya-alarm
+Categories=Utility;Clock;
+StartupWMClass=goya-alarm

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Goya Samsung
+Description=Samsung boot animation (from the user's own bootanimation.zip)
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/goya-samsung
+ScriptFile=/usr/share/plymouth/themes/goya-samsung/goya-samsung.script

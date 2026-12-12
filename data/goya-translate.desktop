@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Translate
+Comment=Translate text and hear it at any speed (1-100 %)
+Exec=goya-translate
+Icon=accessories-dictionary
+Categories=Utility;Education;
+Keywords=translate;translator;google;language;speak;

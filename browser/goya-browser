@@ -1,0 +1,767 @@
+#!/usr/bin/python3
+# Goya Internet - light web browser in the style of the 2011-2012 tablet browsers (WebKitGTK).
+# YouTube videos open in the TabWizDE YouTube app (its own servers and player) instead of the heavy in-page player.
+# Performance menu: JavaScript on/off at any time, light servers for heavy sites, ad blocker, light pages, low images, other engines.
+import shutil, gi, os, re, sys, json, time, subprocess, hashlib
+# the GC1000 only does OpenGL ES 2: keep WebKit on the CPU path (no dmabuf renderer, Skia on the CPU)
+os.environ.setdefault('WEBKIT_DISABLE_DMABUF_RENDERER', '1')
+# drawing: 'smooth' (default: pictures drawn on the CPU, put together by the GPU, so pages scroll in their own thread),
+# 'cpu' (all on the CPU, the safest, scrolls in steps), 'gpu' (all on the GPU)
+try: _draw = json.load(open(os.path.expanduser('~/.local/share/goya-browser/prefs.json'))).get('drawing', 'smooth')
+except Exception: _draw = 'smooth'
+if _draw != 'gpu': os.environ.setdefault('WEBKIT_SKIA_ENABLE_CPU_RENDERING', '1')
+gi.require_version('Gtk', '3.0')
+gi.require_version('WebKit2', '4.1')
+from gi.repository import Gtk, GLib, Gdk, Gio, Pango, WebKit2
+
+HOME = os.path.expanduser('~')
+DATA = os.path.join(HOME, '.local/share/goya-browser'); os.makedirs(DATA, exist_ok=True)
+CACHE = os.path.join(HOME, '.cache/goya-browser')
+APP_ID = 'org.goya.browser'
+# an Android 5 tablet with Chrome of 2020: light tablet pages, and YouTube still opens
+UA_MOBILE = 'Mozilla/5.0 (Linux; Android 5.1.1; SM-T280) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.106 Safari/537.36'
+UA_XP = 'Mozilla/5.0 (Windows NT 5.1; rv:52.0) Gecko/20100101 Firefox/52.0'
+UAS = [('modern', 'Modern (this browser as it is)'), ('android5', 'Old Android 5 tablet (Chrome 83)'), ('winxp', 'Old Windows XP PC (Firefox 52)'), ('custom', 'My own…')]
+# "My own…" identity builder: browser + version + system -> a user agent string
+UA_SYSTEMS = [('win11', 'Windows 11'), ('win10', 'Windows 10'), ('win7', 'Windows 7'), ('winxp', 'Windows XP'), ('mac', 'macOS'),
+              ('linux', 'Linux PC'), ('and14t', 'Android 14 tablet'), ('and14p', 'Android 14 phone'), ('and9t', 'Android 9 tablet'),
+              ('and5t', 'Android 5 tablet'), ('and44t', 'Android 4.4 tablet'), ('ipad', 'iPad'), ('iphone', 'iPhone')]
+UA_OS = {'win11': 'Windows NT 10.0; Win64; x64', 'win10': 'Windows NT 10.0; Win64; x64', 'win7': 'Windows NT 6.1; Win64; x64',
+         'winxp': 'Windows NT 5.1', 'mac': 'Macintosh; Intel Mac OS X 10_15_7', 'linux': 'X11; Linux x86_64',
+         'and14t': 'Linux; Android 14; SM-X200', 'and14p': 'Linux; Android 14; SM-S911B', 'and9t': 'Linux; Android 9; SM-T510',
+         'and5t': 'Linux; Android 5.1.1; SM-T280', 'and44t': 'Linux; Android 4.4.2; SM-T110'}
+UA_BROWSERS = [('chrome', 'Chrome', ['131', '120', '109', '83', '49']), ('firefox', 'Firefox', ['133', '115', '102', '78', '52']),
+               ('safari', 'Safari', ['18.1', '17.5', '15.6', '12.1', '9.0']), ('edge', 'Edge', ['131', '109', '90']),
+               ('opera', 'Opera', ['114', '95', '76']), ('samsung', 'Samsung Internet', ['26.0', '23.0', '15.0', '9.2']),
+               ('ie', 'Internet Explorer', ['11', '8', '6'])]
+UA_CHROME_OF = {'edge': {'131': '131', '109': '109', '90': '90'}, 'opera': {'114': '128', '95': '109', '76': '90'},
+                'samsung': {'26.0': '122', '23.0': '115', '15.0': '90', '9.2': '67'}}
+
+def make_ua(browser, ver, system):
+    """a user agent like the real browser sends (common forms)"""
+    mobile = system == 'and14p'
+    ios = system in ('ipad', 'iphone')
+    android = system.startswith('and')
+    iosv = '17_5'
+    ios_os = ('iPhone; CPU iPhone OS %s like Mac OS X' if system == 'iphone' else 'iPad; CPU OS %s like Mac OS X') % iosv
+    os_ = UA_OS.get(system, UA_OS['win10'])
+    if browser == 'ie':
+        win = UA_OS['winxp'] if system == 'winxp' else (UA_OS['win7'] if system != 'win10' and system != 'win11' else UA_OS['win10'])
+        if ver == '11': return 'Mozilla/5.0 (%s; Trident/7.0; rv:11.0) like Gecko' % win
+        return 'Mozilla/4.0 (compatible; MSIE %s.0; %s)' % (ver, win.split(';')[0])
+    if browser == 'safari':
+        if ios: return 'Mozilla/5.0 (%s) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/%s Mobile/15E148 Safari/604.1' % (ios_os, ver)
+        return 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/%s Safari/605.1.15' % ver
+    if browser == 'firefox':
+        if ios: return 'Mozilla/5.0 (%s) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/%s.0 Mobile/15E148 Safari/605.1.15' % (ios_os, ver)
+        if android:
+            andv = os_.split('Android ')[1].split(';')[0]
+            return 'Mozilla/5.0 (Android %s; %s; rv:%s.0) Gecko/%s.0 Firefox/%s.0' % (andv, 'Mobile' if mobile else 'Tablet', ver, ver, ver)
+        return 'Mozilla/5.0 (%s; rv:%s.0) Gecko/20100101 Firefox/%s.0' % (os_, ver, ver)
+    cv = UA_CHROME_OF.get(browser, {}).get(ver, ver)
+    if ios:
+        return 'Mozilla/5.0 (%s) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/%s.0.0.0 Mobile/15E148 Safari/604.1' % (ios_os, cv)
+    base = 'Mozilla/5.0 (%s) AppleWebKit/537.36 (KHTML, like Gecko) ' % os_
+    if browser == 'samsung':
+        return base + 'SamsungBrowser/%s Chrome/%s.0.0.0 %sSafari/537.36' % (ver, cv, 'Mobile ' if mobile else '')
+    s = base + 'Chrome/%s.0.0.0 %sSafari/537.36' % (cv, 'Mobile ' if mobile else '')
+    if browser == 'edge': s += ' Edg%s/%s.0.0.0' % ('A' if android else '', ver)
+    if browser == 'opera': s += ' OPR/%s.0.0.0' % ver
+    return s
+
+YT = re.compile(r'^https?://(www\.|m\.)?(youtube\.com/(watch\?|shorts/|live/)|youtu\.be/)')
+HOME_PAGE = 'goya:home'
+
+# "Light pages": web fonts, sounds/videos that load by themselves, pop-ups and other sites' scripts are not loaded
+# "No heavy effects": what makes a page scroll in steps on this tablet (blur, shadows, filters, fixed backgrounds that
+# repaint the whole page on every move, animations that never stop)
+NO_EFFECTS_CSS = ('*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important;'
+                  'backdrop-filter:none!important;-webkit-backdrop-filter:none!important;filter:none!important;'
+                  'box-shadow:none!important;text-shadow:none!important;background-attachment:scroll!important;will-change:auto!important}')
+LIGHT_RULES = json.dumps([
+    {'trigger': {'url-filter': '.*', 'resource-type': ['font']}, 'action': {'type': 'block'}},
+    {'trigger': {'url-filter': '.*', 'resource-type': ['media']}, 'action': {'type': 'block'}},
+    {'trigger': {'url-filter': '.*', 'resource-type': ['popup']}, 'action': {'type': 'block'}},
+    {'trigger': {'url-filter': '.*', 'resource-type': ['script'], 'load-type': ['third-party']}, 'action': {'type': 'block'}},
+    {'trigger': {'url-filter': '.*', 'resource-type': ['raw'], 'load-type': ['third-party']}, 'action': {'type': 'block'}},
+])
+NO_IMAGES_RULES = json.dumps([{'trigger': {'url-filter': '.*', 'resource-type': ['image']}, 'action': {'type': 'block'}}])
+# heavy sites -> light public servers (the user edits ~/.local/share/goya-browser/alternatives.json when one dies)
+DEFAULT_ALT = {
+    'twitter.com': 'https://nitter.net', 'x.com': 'https://nitter.net', 'mobile.twitter.com': 'https://nitter.net',
+    'www.reddit.com': 'https://old.reddit.com', 'reddit.com': 'https://old.reddit.com',
+    'medium.com': 'https://scribe.rip', 'imgur.com': 'https://rimgo.pussthecat.org',
+    'www.google.com/search': 'https://html.duckduckgo.com/html/', 'google.com/search': 'https://html.duckduckgo.com/html/',
+    'en.wikipedia.org': 'https://en.m.wikipedia.org', 'ar.wikipedia.org': 'https://ar.m.wikipedia.org',
+}
+# low images: every picture goes through a public image proxy that sends it smaller than SD (at most 480 px, quality 40)
+IMG_PROXY = 'https://wsrv.nl/?w=480&q=40&output=jpg&url='
+LOW_IMG_JS = '''(function(){var P=%s;function fix(e){try{if(e.tagName!=='IMG'||e.dataset.gl)return;e.dataset.gl=1;e.removeAttribute('srcset');
+var s=e.getAttribute('src');if(s&&s.indexOf(P)!==0&&!/^data:/.test(s)){e.setAttribute('src',P+encodeURIComponent(new URL(s,location.href).href));}}catch(x){}}
+new MutationObserver(function(m){m.forEach(function(r){r.addedNodes.forEach(function(n){if(n.querySelectorAll){fix(n);n.querySelectorAll('img').forEach(fix);}});
+if(r.type==='attributes')fix(r.target);});}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src']});})();'''
+# JavaScript off on an open page without reloading: stop every timer, animation frame and video, then switch scripts off
+FREEZE_JS = '''(function(){var m=setTimeout(function(){},0);for(var i=0;i<=m;i++){clearTimeout(i);clearInterval(i);}
+window.setTimeout=window.setInterval=function(){return 0};window.requestAnimationFrame=function(){return 0};
+document.querySelectorAll('video,audio').forEach(function(v){try{v.pause()}catch(e){}});
+try{for(var w of (window.__gw||[]))w.terminate();}catch(e){} return 1;})();'''
+
+def tw_file(rel):
+    """a picture of the tablet's firmware (Galaxy Tab 2 SecBrowser, imported as ics-*)"""
+    for b in (os.path.join(HOME, '.local/share/goya/touchwiz'), '/usr/local/share/goya/touchwiz'):
+        for ext in ('.png', '.jpg'):
+            if os.path.exists(os.path.join(b, rel + ext)): return os.path.join(b, rel + ext)
+    return None
+def B(name): return tw_file('ics-secbrowser/' + name)
+
+def F(name): return tw_file('ics-framework/' + name)
+
+def make_css():
+    """SecBrowser (Android 4.0.4, photos browser-mostvisited / browser-keyboard-abc): light tab strip with the grey
+    active tab, the navy "+" tab, the overflow menu on the right; dark URL bar with a white field (favicon left,
+    star right), search and bookmarks buttons after it"""
+    def img(sel, name, extra='', f=None):
+        f = f or B(name)
+        return f'{sel} {{ background-image: url("file://{f}"); background-size: 100% 100%; background-color: transparent; {extra} }}\n' if f else ''
+    css = img('.tabstrip', 'bg_browsertabs', 'padding: 0; min-height: 48px;')
+    # the tabs are painted by Browser.draw_tab (slanted right edge, like the photo); the "+" is the firmware parallelogram
+    css += '.tab { color: #9fb2c2; border: none; padding: 0 18px 0 14px; min-height: 42px; margin: 6px 0 0 0; background: none; }\n.tab.active { color: #ffffff; }\n'
+    css += img('.newtab', 'browsertab_add', 'color: #ffffff; font-size: 30px; font-weight: 300; padding: 0 2px 6px 6px; min-width: 50px; border: none; box-shadow: none; margin: 6px 0 0 4px; background-color: transparent;')
+    css += img('.toolbar', 'bg_urlbar', 'padding: 4px 6px; border: none; min-height: 48px;')
+    f = B('browser_textfield_activate')
+    if f: css += (f'.url {{ border-image: url("file://{f}") 6 8 4 9 stretch; border-style: solid; border-width: 6px 8px 4px 9px; '
+                  'background: #ffffff; background-clip: padding-box; min-height: 30px; font-size: 17px; color: #222; box-shadow: none; }\n'
+                  '.url image { margin: 0 4px; }\n')
+    css += (".tab label { font-size: 17px; font-weight: bold; }\n"
+            ".tab button, .toolbar button, .tabstrip button.menu { background: none; border: none; box-shadow: none; padding: 0 6px; min-width: 40px; min-height: 40px; }\n"
+            ".toolbar button:active, .tab button:active, .newtab:active, .tabstrip button.menu:active { background-color: rgba(51,181,229,0.35); }\n"
+            ".prog { min-height: 3px; } .prog progress { background: #33b5e5; min-height: 3px; } .prog trough { background: transparent; min-height: 3px; border: none; }\n"
+            ".bar { background: #2b2f33; border-bottom: 1px solid #111; padding: 4px 10px; } .bar label { color: #e8e8e8; }\n")
+    # bookmarks / history / saved pages screen: the ICS action bar with text tabs
+    ab = F('ab_solid_light_holo') or F('ab_transparent_light_holo')
+    css += img('.bmbar', '', 'padding: 0 6px; min-height: 52px;', ab) if ab else '.bmbar { background: #222; min-height: 52px; }\n'
+    css += (".bmbar label { color: #333333; } .bmbar button { background: none; border: none; box-shadow: none; min-height: 48px; }\n"
+            ".bmtab { background: none; border: none; box-shadow: none; padding: 0 18px; min-height: 52px; color: #333333; font-size: 18px; border-radius: 0; }\n"
+            ".bmtab:checked { border-bottom: 4px solid #33b5e5; }\n")
+    return css.encode()
+
+HOME_HTML = """<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width"><title>New tab</title><style>
+body{margin:0;font-family:Roboto,sans-serif;background:#e9ecef;min-height:100vh}
+h2{color:#20385a;font-weight:bold;font-size:19px;margin:22px 0 10px 54px}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));column-gap:28px;row-gap:14px;padding:0 40px 20px 50px}
+a{display:block;text-decoration:none;color:#3a3a3a;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t{width:100%;aspect-ratio:3/2;background-size:100% 100%;margin-bottom:6px;border:2px solid #fff;box-shadow:0 1px 2px #0006;box-sizing:border-box}
+.f{width:20px;height:20px;vertical-align:-4px;margin-right:8px}
+</style></head><body><h2>Most visited</h2><div class=g>TILES</div></body></html>"""
+
+BM_HTML = """<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width"><style>
+body{margin:0;font-family:Roboto,sans-serif;background:#f3f3f3;display:flex;min-height:100vh}
+.side{width:190px;background:#dfe3e6;border-right:1px solid #c5c9cc}
+.side div{padding:16px 18px;font-size:17px;color:#3a5470;background:#c9d3dc;border-left:4px solid #33b5e5}
+.main{flex:1}
+.hdr{background:#5d8fc4;color:#fff;font-size:19px;padding:12px 18px;margin:16px 16px 10px}
+.g{display:grid;grid-template-columns:repeat(auto-fill,210px);gap:18px;padding:6px 16px}
+a{display:block;text-decoration:none;color:#333;font-size:15px}
+.n{border-left:3px solid #333;padding-left:6px;margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c{position:relative}.t{width:206px;height:124px;background-size:100% 100%;border:2px solid #fff;box-shadow:0 1px 2px #0005}
+.x{position:absolute;right:4px;top:30px;width:26px;height:26px;border-radius:13px;background:#000a;color:#fff;text-align:center;line-height:26px;font-size:15px}
+.l a{display:flex;align-items:center;padding:12px 18px;border-bottom:1px solid #ddd;background:#fff}
+.l img{width:24px;height:24px;margin-right:14px}.l b{font-weight:normal;font-size:17px;display:block}.l i{font-style:normal;color:#888;font-size:13px}
+.d{padding:10px 18px;color:#33b5e5;font-size:14px;border-bottom:2px solid #33b5e5;margin:10px 0 0}
+.e{padding:60px;text-align:center;color:#777;font-size:18px}
+</style></head><body>BODY</body></html>"""
+
+DEFAULT_BOOKMARKS = [('YouTube', 'https://m.youtube.com/'), ('Wikipedia', 'https://en.m.wikipedia.org/'),
+                     ('DuckDuckGo', 'https://lite.duckduckgo.com/lite/'), ('Google', 'https://www.google.com/'),
+                     ('News', 'https://lite.cnn.com/'), ('Weather', 'https://wttr.in/'),
+                     ('Translate', 'https://translate.google.com/m'), ('Maps', 'https://www.openstreetmap.org/')]
+THUMBS = os.path.join(DATA, 'thumbs'); os.makedirs(THUMBS, exist_ok=True)
+def thumb_path(uri): return os.path.join(THUMBS, hashlib.md5(uri.encode()).hexdigest() + '.png')
+
+AD_RULES = json.dumps([{'trigger': {'url-filter': f'.*{d}', 'load-type': ['third-party']}, 'action': {'type': 'block'}} for d in (
+    r'doubleclick\.net', r'googlesyndication\.com', r'googleadservices\.com', r'adservice\.google\.', r'google-analytics\.com',
+    r'googletagmanager\.com', r'amazon-adsystem\.com', r'adnxs\.com', r'taboola\.com', r'outbrain\.com', r'criteo\.', r'scorecardresearch\.com',
+    r'facebook\.net', r'hotjar\.com', r'quantserve\.com', r'moatads\.com', r'pubmatic\.com', r'rubiconproject\.com', r'openx\.net')])
+
+def load(name, default):
+    try: return json.load(open(os.path.join(DATA, name)))
+    except Exception: return default
+def save(name, v):
+    p = os.path.join(DATA, name); json.dump(v, open(p + '.tmp', 'w')); os.replace(p + '.tmp', p)
+
+class Browser(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title='Internet'); self.set_default_size(1024, 552)
+        self.prefs = load('prefs.json', {'adblock': True, 'images': True, 'javascript': True, 'desktop': False, 'mpv': True, 'zoom': 1.0, 'light': False, 'alternatives': True, 'lowimg': False})
+        self.bookmarks = load('bookmarks.json', [[n, u] for n, u in DEFAULT_BOOKMARKS])
+        self.visits = load('visits.json', {})
+        self.history = load('history.json', [])
+        # one shared web process for all tabs: much less memory
+        dm = WebKit2.WebsiteDataManager(base_data_directory=DATA, base_cache_directory=CACHE)
+        self.ctx = WebKit2.WebContext.new_with_website_data_manager(dm)
+        self.ctx.set_cache_model(WebKit2.CacheModel.DOCUMENT_BROWSER)
+        try: self.ctx.set_process_model(WebKit2.ProcessModel.SHARED_SECONDARY_PROCESS)
+        except Exception: pass
+        dm.get_cookie_manager().set_persistent_storage(os.path.join(DATA, 'cookies.sqlite'), WebKit2.CookiePersistentStorage.SQLITE)
+        self.ctx.connect('download-started', self.on_download)
+        self.filter = None; self.filters = {}
+        self.fstore = WebKit2.UserContentFilterStore.new(os.path.join(CACHE, 'filters'))
+        for name, rules in (('goya-ads', AD_RULES), ('goya-light', LIGHT_RULES), ('goya-noimg', NO_IMAGES_RULES)):
+            self.fstore.save(name, GLib.Bytes.new(rules.encode()), None, self.filter_saved, name)
+        try: self.alt = json.load(open(os.path.join(DATA, 'alternatives.json')))
+        except Exception:
+            self.alt = DEFAULT_ALT; save('alternatives.json', DEFAULT_ALT)
+        self.outer = Gtk.Stack(); self.add(self.outer)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); self.outer.add_named(root, 'browser')
+        # tab strip: tabs, the "+" tab right after them, the overflow menu at the right end
+        ts = Gtk.Box(); ts.get_style_context().add_class('tabstrip'); root.pack_start(ts, False, False, 0)
+        self.tabbox = Gtk.Box(); ts.pack_start(self.tabbox, False, False, 0); self.tabbox.set_margin_start(18)
+        nt = Gtk.Button(label='+'); nt.get_style_context().add_class('newtab'); nt.set_valign(Gtk.Align.FILL)
+        nt.connect('clicked', lambda *_: self.new_tab(HOME_PAGE)); ts.pack_start(nt, False, False, 0)
+        mb = Gtk.Button(); mb.get_style_context().add_class('menu'); self.icon_into(mb, 'ic_menu_overflow', '⋮', 40)
+        mb.connect('clicked', lambda *_: self.menu()); ts.pack_end(mb, False, False, 4)
+        # URL bar
+        tb = Gtk.Box(spacing=2); tb.get_style_context().add_class('toolbar'); root.pack_start(tb, False, False, 0)
+        def btn(icon, fallback, cb, tip, end=False):
+            b = Gtk.Button(); self.icon_into(b, icon, fallback); b.set_tooltip_text(tip); b.connect('clicked', lambda *_: cb())
+            (tb.pack_end if end else tb.pack_start)(b, False, False, 0); return b
+        self.bback = btn('ic_back_holo_dark', '◀', lambda: self.view().go_back(), 'Back')
+        self.bfwd = btn('ic_forward_holo_dark', '▶', lambda: self.view().go_forward(), 'Forward')
+        self.breload = btn('ic_refresh_holo_dark', '⟳', self.reload_stop, 'Reload')
+        self.url = Gtk.Entry(); self.url.get_style_context().add_class('url'); self.url.set_input_purpose(Gtk.InputPurpose.URL)
+        self.url.set_placeholder_text('Search or type URL')
+        self.url.connect('activate', lambda e: self.load(e.get_text())); tb.pack_start(self.url, True, True, 4)
+        self.url.connect('icon-press', self.on_url_icon)
+        self.url.connect('focus-in-event', lambda *_: (self.url_icons(), False)[1])
+        self.url.connect('focus-out-event', lambda *_: (GLib.idle_add(self.url_icons), False)[1])
+        self.url.connect('changed', lambda *_: self.url_icons())
+        btn('ic_bookmarks_holo_dark', '★', self.show_bookmarks, 'Bookmarks', True)
+        self.bsearch = btn('ic_search_holo_dark', '🔍', lambda: (self.url.set_text(''), self.url.grab_focus()), 'Search', True)
+        self.prog = Gtk.ProgressBar(); self.prog.get_style_context().add_class('prog'); root.pack_start(self.prog, False, False, 0)
+        self.infobar = Gtk.Box(spacing=10); self.infobar.get_style_context().add_class('bar'); root.pack_start(self.infobar, False, False, 0)
+        self.stack = Gtk.Stack(); root.pack_start(self.stack, True, True, 0)
+        self.tabs = []; self.bm = None
+        self.connect('key-press-event', self.on_key)
+        self.show_all(); self.infobar.hide()
+
+    def pixbuf(self, f, size):
+        from gi.repository import GdkPixbuf
+        try: return GdkPixbuf.Pixbuf.new_from_file_at_scale(f, size, size, True) if f else None
+        except Exception: return None
+
+    def url_icons(self):
+        """favicon on the left; star (bookmark) on the right, the clear button while typing (photos)"""
+        uri = self.view().get_uri() if self.tabs else ''
+        fav = None
+        if self.tabs:
+            try:
+                tx = self.view().get_favicon()
+                if tx:
+                    from gi.repository import GdkPixbuf
+                    fav = Gdk.pixbuf_get_from_surface(tx, 0, 0, tx.get_width(), tx.get_height())
+                    if fav: fav = fav.scale_simple(22, 22, GdkPixbuf.InterpType.BILINEAR)
+            except Exception: fav = None
+        self.url.set_icon_from_pixbuf(Gtk.EntryIconPosition.PRIMARY, fav or self.pixbuf(B('ic_favicon_default'), 24))
+        if self.url.has_focus() and self.url.get_text():
+            self.url.set_icon_from_pixbuf(Gtk.EntryIconPosition.SECONDARY, self.pixbuf(B('ic_tab_close'), 26))
+        else:
+            # the orange star of the photos (add / remove bookmark)
+            self.url.set_icon_from_pixbuf(Gtk.EntryIconPosition.SECONDARY, self.pixbuf(B('ic_bookmark_on_holo_dark'), 30))
+        return False
+
+    def on_url_icon(self, e, pos, ev):
+        if pos == Gtk.EntryIconPosition.SECONDARY:
+            if self.url.has_focus() and self.url.get_text(): self.url.set_text('')
+            else: self.toggle_bookmark()
+
+    def icon_into(self, button, name, fallback, size=32):
+        f = B(name)
+        if f:
+            try:
+                from gi.repository import GdkPixbuf
+                pb = GdkPixbuf.Pixbuf.new_from_file(f)
+                if pb.get_height() > size: pb = pb.scale_simple(int(pb.get_width() * size / pb.get_height()), size, GdkPixbuf.InterpType.BILINEAR)
+                im = button.get_image() or Gtk.Image(); im.set_from_pixbuf(pb); button.set_image(im); button.set_always_show_image(True); button.set_label(''); return
+            except Exception: pass
+        button.set_label(fallback)
+
+    def filter_saved(self, store, res, name):
+        try: self.filters[name] = store.save_finish(res)
+        except Exception: return
+        for t in self.tabs: self.apply_content(t['view'].get_user_content_manager())
+
+    def apply_content(self, ucm):
+        """the content rules and scripts of the Performance menu on one tab (takes effect on the next load)"""
+        ucm.remove_all_filters(); ucm.remove_all_scripts()
+        want = {'goya-ads': self.prefs['adblock'], 'goya-light': self.prefs.get('light'), 'goya-noimg': not self.prefs['images']}
+        for n, on in want.items():
+            if on and n in self.filters: ucm.add_filter(self.filters[n])
+        if self.prefs.get('noeffects'):
+            ucm.add_style_sheet(WebKit2.UserStyleSheet(NO_EFFECTS_CSS, WebKit2.UserContentInjectedFrames.ALL_FRAMES,
+                                                       WebKit2.UserStyleLevel.USER, None, None))
+        if self.prefs.get('lowimg') and self.prefs['images']:
+            ucm.add_script(WebKit2.UserScript(LOW_IMG_JS % json.dumps(IMG_PROXY), WebKit2.UserContentInjectedFrames.ALL_FRAMES,
+                                              WebKit2.UserScriptInjectionTime.START, None, None))
+
+    def alternative(self, uri):
+        """a light public server for a heavy site, or None"""
+        if not self.prefs.get('alternatives'): return None
+        m = re.match(r'^https?://([^/?#]+)(/[^?#]*)?(\?[^#]*)?', uri)
+        if not m: return None
+        host, path, query = m.group(1).lower(), m.group(2) or '/', m.group(3) or ''
+        for key, base in self.alt.items():
+            kh, _, kp = key.partition('/')
+            if host != kh or (kp and not path.startswith('/' + kp)): continue
+            if base.rstrip('/').split('://')[-1].startswith(host): return None      # already there
+            if kp == 'search':                                                         # a search: keep the words
+                q = re.search(r'[?&]q=([^&]*)', query); return base + ('?q=' + q.group(1) if q else '')
+            return base.rstrip('/') + path + query
+        return None
+
+    def js_live(self, on):
+        """JavaScript on/off for every open tab, without reloading"""
+        self.prefs['javascript'] = on; save('prefs.json', self.prefs)
+        for t in self.tabs:
+            v = t['view']
+            def off(v=v):
+                s = v.get_settings(); s.set_enable_javascript(False); v.set_settings(s)
+            if not on:
+                try: v.evaluate_javascript(FREEZE_JS, -1, None, None, None, lambda *a, v=v: off(v))
+                except Exception: off(v)
+            else:
+                s = v.get_settings(); s.set_enable_javascript(True); v.set_settings(s)
+        self.info('JavaScript stopped on the open pages.' if not on else 'JavaScript on (pages that were stopped run again after Refresh).', None)
+
+    # ---------------- tabs
+    def settings_for(self):
+        s = WebKit2.Settings()
+        ua = self.prefs.get('ua', 'modern' if self.prefs.get('desktop') else 'android5')
+        s.set_user_agent({'android5': UA_MOBILE, 'winxp': UA_XP, 'custom': self.prefs.get('ua_custom') or None}.get(ua))
+        s.set_enable_javascript(self.prefs['javascript']); s.set_auto_load_images(self.prefs['images'])
+        # CPU drawing by default (safe); Menu > "GPU drawing (test)" tries the tablet's GPU, smoother if Mesa copes
+        s.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER if self.prefs.get('drawing', 'smooth') == 'cpu' else WebKit2.HardwareAccelerationPolicy.ALWAYS)
+        s.set_enable_webgl(False); s.set_enable_smooth_scrolling(True); s.set_enable_page_cache(False)
+        s.set_media_playback_requires_user_gesture(True); s.set_enable_media_stream(False)
+        s.set_enable_mediasource(not self.prefs.get('nomse')); s.set_enable_developer_extras(False)
+        s.set_enable_smooth_scrolling(not self.prefs.get('noeffects'))   # the wheel animation costs frames on this CPU
+        if hasattr(s, 'set_enable_webaudio'): s.set_enable_webaudio(not self.prefs.get('noeffects'))
+        s.set_default_font_family('Roboto'); s.set_default_font_size(16)
+        return s
+
+    def new_tab(self, uri, related=None):
+        if len(self.tabs) >= 4: self.info('Only 4 tabs: this tablet has little memory. Close one first.', None); return None
+        ucm = WebKit2.UserContentManager()
+        self.apply_content(ucm)
+        view = WebKit2.WebView(web_context=self.ctx, user_content_manager=ucm, settings=self.settings_for()) if related is None else \
+            WebKit2.WebView(related_view=related, settings=self.settings_for())
+        view.set_zoom_level(self.prefs.get('zoom', 1.0))
+        t = {'view': view}
+        tab = Gtk.Box(spacing=8); tab.get_style_context().add_class('tab'); tab.set_size_request(236, -1)
+        tab.connect('draw', self.draw_tab)
+        t['fav'] = Gtk.Image.new_from_pixbuf(self.pixbuf(B('browser_icon_favicon'), 22)); t['fav'].set_opacity(0.6)
+        t['label'] = Gtk.Label(label='New tab', xalign=0); t['label'].set_ellipsize(Pango.EllipsizeMode.END); t['label'].set_width_chars(10); t['label'].set_max_width_chars(14)
+        hb = Gtk.Box(spacing=8); hb.pack_start(t['fav'], False, False, 0); hb.pack_start(t['label'], True, True, 0)
+        ev = Gtk.EventBox(); ev.add(hb); ev.connect('button-release-event', lambda *_: self.select(t))
+        x = Gtk.Button(); self.icon_into(x, 'ic_tab_close', '✕', 26); x.connect('clicked', lambda *_: self.close_tab(t))
+        tab.pack_start(ev, True, True, 0); tab.pack_start(x, False, False, 0); t['tab'] = tab
+        view.connect('notify::favicon', lambda v, p: self.on_favicon(t))
+        self.tabbox.pack_start(tab, False, False, 0); tab.show_all()
+        self.stack.add(view); view.show()
+        view.connect('notify::title', lambda v, p: self.on_title(t))
+        view.connect('notify::uri', lambda v, p: self.on_uri(t))
+        view.connect('notify::estimated-load-progress', lambda v, p: self.on_progress(t))
+        view.connect('load-changed', lambda v, e: self.on_load(t, e))
+        view.connect('decide-policy', self.on_policy)
+        view.connect('create', lambda v, a: self.new_tab(None, v)['view'] if len(self.tabs) < 4 else None)
+        view.connect('ready-to-show', lambda v: v.show())
+        self.tabs.append(t); self.select(t)
+        if uri: self.load(uri, t)
+        return t
+
+    def view(self): return self.cur['view']
+
+    _tabpix = {}
+    def draw_tab(self, w, cr):
+        """SecBrowser tab: the firmware tab picture in a shape with a slanted right edge (top-left to bottom-right,
+        parallel to the "+" tab), joined to the URL bar below"""
+        a = w.get_allocation(); W, H = a.width, a.height
+        on = w.get_style_context().has_class('active')
+        key = (on, W, H)
+        if key not in self._tabpix:
+            from gi.repository import GdkPixbuf
+            f = B('browsertab_active' if on else 'browsertab_inactive')
+            try: self._tabpix[key] = GdkPixbuf.Pixbuf.new_from_file_at_scale(f, W, H, False) if f else None
+            except Exception: self._tabpix[key] = None
+        sl = H * 0.33
+        cr.move_to(0, 0); cr.line_to(W - sl, 0); cr.line_to(W, H); cr.line_to(0, H); cr.close_path()
+        pb = self._tabpix[key]
+        if pb: Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
+        elif on: cr.set_source_rgb(0.33, 0.38, 0.42)
+        else: cr.set_source_rgb(0.0, 0.14, 0.21)
+        cr.fill()
+        return False
+
+    def on_favicon(self, t):
+        try:
+            tx = t['view'].get_favicon()
+            if tx:
+                from gi.repository import GdkPixbuf
+                pb = Gdk.pixbuf_get_from_surface(tx, 0, 0, tx.get_width(), tx.get_height())
+                if pb: t['fav'].set_from_pixbuf(pb.scale_simple(22, 22, GdkPixbuf.InterpType.BILINEAR))
+            else: t['fav'].set_from_pixbuf(self.pixbuf(B('browser_icon_favicon'), 22))
+        except Exception: pass
+        if t is self.cur: self.url_icons()
+
+    def select(self, t):
+        self.cur = t; self.stack.set_visible_child(t['view'])
+        for o in self.tabs: (o['tab'].get_style_context().add_class if o is t else o['tab'].get_style_context().remove_class)('active'); o['tab'].queue_draw()
+        self.on_uri(t); self.on_title(t)
+
+    def close_tab(self, t):
+        i = self.tabs.index(t); self.tabs.remove(t)
+        self.tabbox.remove(t['tab']); self.stack.remove(t['view']); t['view'].destroy()
+        if not self.tabs: self.new_tab(HOME_PAGE)
+        else: self.select(self.tabs[min(i, len(self.tabs) - 1)])
+
+    # ---------------- navigation
+    def load(self, text, t=None):
+        t = t or self.cur; v = t['view']; text = text.strip()
+        if text in (HOME_PAGE, ''):
+            # Most visited: page pictures (taken when a page finishes loading) in the SecBrowser frame
+            top = sorted(self.visits.items(), key=lambda kv: -kv[1][1])[:12]
+            items = [(v[0], u) for u, v in top]
+            if len(items) < 8: items += [(b[0], b[1]) for b in self.bookmarks if b[1] not in [i[1] for i in items]][:8 - len(items)]
+            W = self.get_allocated_width(); W = W if W > 300 else 1024; per = 4 if W > 800 else 3 if W > 560 else 2
+            gap = 30 if per == 4 else 22; tw = int((W - 50 - 40 - gap * (per - 1)) / per); th = int(tw * 120 / 180)
+            dflt = B('browser_thumbnail_most') or B('browser_thumbnail') or ''; fav = B('browser_icon_favicon') or ''
+            tiles = ''.join('<a href="%s"><div class=t style="background-image:url(\'file://%s\')"></div><img class=f src="file://%s">%s</a>' % (
+                u, thumb_path(u) if os.path.exists(thumb_path(u)) else dflt, fav, GLib.markup_escape_text(n)) for n, u in items[:per * 2])
+            html = HOME_HTML.replace('TILES', tiles).replace('PER', str(per)).replace('GAP', str(gap)).replace('THW', str(tw)).replace('THH', str(th))
+            hp = os.path.join(DATA, 'home.html'); open(hp, 'w').write(html); v.load_uri('file://' + hp); return
+        if ' ' in text or '.' not in text and not text.startswith(('http', 'file:', 'about:')):
+            text = 'https://lite.duckduckgo.com/lite/?q=' + GLib.uri_escape_string(text, None, True)
+        elif not re.match(r'^[a-z]+:', text): text = 'https://' + text
+        if self.prefs['mpv'] and YT.match(text): self.play_youtube(text); return
+        v.load_uri(self.alternative(text) or text)
+
+    def reload_stop(self):
+        v = self.view()
+        if v.is_loading(): v.stop_loading()
+        else: v.reload()
+
+    def on_policy(self, view, decision, kind):
+        if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+            uri = decision.get_navigation_action().get_request().get_uri()
+            if self.prefs['mpv'] and YT.match(uri): decision.ignore(); self.play_youtube(uri); return True
+            alt = self.alternative(uri)
+            if alt:
+                decision.ignore(); view.load_uri(alt); return True
+        if kind == WebKit2.PolicyDecisionType.RESPONSE and not decision.is_mime_type_supported():
+            decision.download(); return True
+        return False
+
+    def on_uri(self, t):
+        if t is not self.cur: return
+        uri = t['view'].get_uri() or ''
+        if uri == 'about:blank' or uri.endswith('/goya-browser/home.html'): uri = ''
+        if not self.url.has_focus(): self.url.set_text(uri)
+        self.bback.set_sensitive(t['view'].can_go_back()); self.bfwd.set_sensitive(t['view'].can_go_forward())
+        self.url_icons()
+        # YouTube is a single-page app: video pages often appear without a navigation
+        if self.prefs['mpv'] and YT.match(uri) and t.get('yt_last') != uri:
+            t['yt_last'] = uri
+            t['view'].run_javascript("document.querySelectorAll('video').forEach(v=>{try{v.pause();v.removeAttribute('src');v.load()}catch(e){}})", None, None, None)
+            self.play_youtube(uri)
+
+    def on_title(self, t):
+        title = t['view'].get_title() or 'New tab'
+        t['label'].set_text(title)
+        if t is self.cur: self.set_title(title + ' - Internet')
+
+    def on_progress(self, t):
+        if t is not self.cur: return
+        p = t['view'].get_estimated_load_progress(); self.prog.set_fraction(p if p < 1 else 0)
+
+    def on_load(self, t, e):
+        if t is self.cur: self.icon_into(self.breload, 'ic_stop_holo_dark' if t['view'].is_loading() else 'ic_refresh_holo_dark', '✕' if t['view'].is_loading() else '⟳')
+        if e == WebKit2.LoadEvent.FINISHED:
+            uri = t['view'].get_uri() or ''
+            if uri.startswith('http'):
+                self.history = [h for h in self.history if h[1] != uri][-299:] + [[t['view'].get_title() or uri, uri, time.time()]]
+                save('history.json', self.history)
+                c = self.visits.get(uri, [uri, 0]); self.visits[uri] = [t['view'].get_title() or uri, c[1] + 1]
+                if len(self.visits) > 200: self.visits = dict(sorted(self.visits.items(), key=lambda kv: -kv[1][1])[:150])
+                save('visits.json', self.visits)
+                GLib.timeout_add(1500, lambda: (self.snapshot(t, uri), False)[1])
+
+    def snapshot(self, t, uri):
+        if t not in self.tabs or (t['view'].get_uri() or '') != uri: return
+        def done(v, res):
+            try:
+                import cairo
+                src = v.get_snapshot_finish(res); w = src.get_width()
+                out = cairo.ImageSurface(cairo.FORMAT_RGB24, 254, 153); cr = cairo.Context(out)
+                k = 254 / w; cr.scale(k, k); cr.set_source_surface(src, 0, 0); cr.paint(); out.write_to_png(thumb_path(uri))
+            except Exception: pass
+        try: t['view'].get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, done)
+        except Exception: pass
+
+    # ---------------- YouTube -> mpv
+    def play_youtube(self, uri):
+        self.info('Playing the video in the YouTube app.', ('Play here instead', lambda: self.play_here(uri)))
+        try: subprocess.Popen(['goya-youtube', '--play', uri], start_new_session=True)
+        except FileNotFoundError: self.info('The YouTube app is not installed.', None)
+
+    def play_here(self, uri):
+        self.prefs['mpv'] = False; self.cur['view'].load_uri(uri)
+        GLib.timeout_add(15000, lambda: (self.prefs.__setitem__('mpv', load('prefs.json', {}).get('mpv', True)), False)[1])
+
+    def info(self, text, action):
+        for c in self.infobar.get_children(): self.infobar.remove(c)
+        self.infobar.pack_start(Gtk.Label(label=text, xalign=0), True, True, 0)
+        if action:
+            b = Gtk.Button(label=action[0]); b.connect('clicked', lambda *_: (self.infobar.hide(), action[1]())); self.infobar.pack_start(b, False, False, 0)
+        x = Gtk.Button(label='✕'); x.connect('clicked', lambda *_: self.infobar.hide()); self.infobar.pack_end(x, False, False, 0)
+        self.infobar.show_all()
+        GLib.timeout_add_seconds(8, lambda: (self.infobar.hide(), False)[1])
+
+    # ---------------- downloads
+    def on_download(self, ctx, dl):
+        d = os.path.join(HOME, 'Downloads'); os.makedirs(d, exist_ok=True)
+        def decide(dl, name):
+            dl.set_destination('file://' + os.path.join(d, os.path.basename(name) or 'download')); return True
+        dl.connect('decide-destination', decide)
+        dl.connect('finished', lambda dl: subprocess.Popen(['notify-send', '-a', 'Internet', '-i', 'folder-download', 'Download complete',
+                                                            os.path.basename(dl.get_destination() or '')]))
+        self.info('Downloading to the Downloads folder…', None)
+
+    # ---------------- bookmarks, history, menu
+    def toggle_bookmark(self):
+        uri = self.view().get_uri() or ''
+        if not uri.startswith('http'): return
+        if any(b[1] == uri for b in self.bookmarks):
+            self.bookmarks = [b for b in self.bookmarks if b[1] != uri]; self.info('Removed from bookmarks.', None)
+        else: self.bookmarks.append([self.view().get_title() or uri, uri]); self.info('Added to bookmarks.', None)
+        save('bookmarks.json', self.bookmarks); self.on_uri(self.cur)
+
+    def list_dialog(self, title, items, on_pick, on_delete=None):
+        dlg = Gtk.Dialog(title=title, transient_for=self, modal=True); dlg.set_default_size(560, 440)
+        lb = Gtk.ListBox(); sw = Gtk.ScrolledWindow(); sw.add(lb); dlg.get_content_area().pack_start(sw, True, True, 0)
+        for name, uri in items:
+            r = Gtk.ListBoxRow(); h = Gtk.Box(spacing=8); r.add(h)
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); h.pack_start(v, True, True, 6)
+            n = Gtk.Label(label=name, xalign=0); n.set_ellipsize(Pango.EllipsizeMode.END); v.pack_start(n, False, False, 2)
+            u = Gtk.Label(label=uri, xalign=0); u.set_ellipsize(Pango.EllipsizeMode.END); u.set_opacity(0.6); v.pack_start(u, False, False, 0)
+            if on_delete:
+                x = Gtk.Button(label='✕'); x.connect('clicked', lambda *_, uri=uri, r=r: (on_delete(uri), lb.remove(r))); h.pack_end(x, False, False, 4)
+            r.uri = uri; lb.add(r)
+        lb.connect('row-activated', lambda l, r: (dlg.response(Gtk.ResponseType.OK), on_pick(r.uri)))
+        dlg.add_button('Close', Gtk.ResponseType.CLOSE); dlg.show_all(); dlg.run(); dlg.destroy()
+
+    # Bookmarks | History | Saved pages: a full screen of its own with the ICS action bar (photo browser-bookmarks)
+    def show_bookmarks(self, which='bookmarks'):
+        if not self.bm:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            bar = Gtk.Box(spacing=2); bar.get_style_context().add_class('bmbar'); box.pack_start(bar, False, False, 0)
+            back = Gtk.Button(); hb = Gtk.Box(spacing=2)
+            for f, sz in ((F('ic_ab_back_holo_light'), 24), (B('ic_launcher_browser'), 40)):
+                pb = self.pixbuf(f, sz)
+                if pb: hb.pack_start(Gtk.Image.new_from_pixbuf(pb), False, False, 0)
+            back.add(hb); back.connect('clicked', lambda *_: self.outer.set_visible_child_name('browser')); bar.pack_start(back, False, False, 0)
+            self.bmtabs = {}; first = None
+            for key, label in (('bookmarks', 'Bookmarks'), ('history', 'History'), ('saved', 'Saved pages')):
+                r = Gtk.RadioButton.new_with_label_from_widget(first, label); r.set_mode(False); first = first or r
+                r.get_style_context().add_class('bmtab'); bar.pack_start(r, False, False, 0); self.bmtabs[key] = r
+                r.connect('toggled', lambda w, k=key: w.get_active() and self.bm_fill(k))
+            add = Gtk.Button(); self.icon_into(add, 'ic_menu_add_bookmark', '+', 32); add.set_tooltip_text('Bookmark the current page')
+            add.connect('clicked', lambda *_: (self.toggle_bookmark(), self.bm_fill('bookmarks'))); bar.pack_end(add, False, False, 4)
+            self.bm = WebKit2.WebView(web_context=self.ctx, settings=self.settings_for())
+            self.bm.connect('decide-policy', self.bm_policy)
+            box.pack_start(self.bm, True, True, 0); box.show_all()
+            self.outer.add_named(box, 'bm')
+        if self.bmtabs[which].get_active(): self.bm_fill(which)
+        else: self.bmtabs[which].set_active(True)
+        self.outer.set_visible_child_name('bm')
+
+    def bm_fill(self, which):
+        esc = lambda x: GLib.markup_escape_text(str(x))
+        fav = B('browser_icon_favicon') or ''; dflt = B('browser_thumbnail') or ''
+        if which == 'bookmarks':
+            tiles = ''.join('<div class=c><a href="%s"><div class=n>%s</div><div class=t style="background-image:url(\'file://%s\')"></div></a><a class=x href="goyabm:del:%s">✕</a></div>' % (
+                esc(u), esc(n), thumb_path(u) if os.path.exists(thumb_path(u)) else dflt, esc(u)) for n, u in self.bookmarks)
+            body = '<div class=side><div>Local</div></div><div class=main><div class=hdr>Local</div><div class=g>%s</div></div>' % (
+                tiles or '<div class=e>No bookmarks</div>')
+        elif which == 'history':
+            now = time.time(); groups = {}
+            for n, u, t in reversed(self.history[-200:]):
+                d = int((now - t) // 86400); g = 'Today' if d < 1 else 'Yesterday' if d < 2 else 'Last 7 days' if d < 7 else 'Older'
+                groups.setdefault(g, []).append((n, u))
+            body = '<div class="main l">' + ''.join('<div class=d>%s</div>' % g + ''.join(
+                '<a href="%s"><img src="file://%s"><span><b>%s</b><i>%s</i></span></a>' % (esc(u), fav, esc(n), esc(u)) for n, u in groups[g])
+                for g in ('Today', 'Yesterday', 'Last 7 days', 'Older') if g in groups) + \
+                ('' if groups else '<div class=e>No history</div>') + '<div style="padding:16px"><a href="goyabm:clearhistory">Clear history</a></div></div>'
+        else:
+            d = os.path.join(DATA, 'saved'); os.makedirs(d, exist_ok=True)
+            fs = sorted((f for f in os.listdir(d) if f.endswith('.mhtml')), key=lambda f: -os.path.getmtime(os.path.join(d, f)))
+            body = '<div class="main l">' + ''.join('<a href="file://%s"><img src="file://%s"><span><b>%s</b><i>%s</i></span></a>' % (
+                esc(os.path.join(d, f)), fav, esc(f[:-6]), time.strftime('%d %b %Y %H:%M', time.localtime(os.path.getmtime(os.path.join(d, f)))))
+                for f in fs) + ('' if fs else '<div class=e>No saved pages. Menu > Save for offline reading.</div>') + '</div>'
+        hp = os.path.join(DATA, 'bm.html'); open(hp, 'w').write(BM_HTML.replace('BODY', body)); self.bm.load_uri('file://' + hp)
+
+    def bm_policy(self, view, decision, kind):
+        if kind != WebKit2.PolicyDecisionType.NAVIGATION_ACTION: return False
+        uri = decision.get_navigation_action().get_request().get_uri()
+        if uri.endswith('/bm.html'): return False
+        decision.ignore()
+        if uri.startswith('goyabm:del:'):
+            u = GLib.uri_unescape_string(uri[len('goyabm:del:'):], None) or uri[len('goyabm:del:'):]
+            self.bookmarks = [b for b in self.bookmarks if b[1] != u]; save('bookmarks.json', self.bookmarks); self.bm_fill('bookmarks'); self.url_icons()
+        elif uri == 'goyabm:clearhistory':
+            self.history = []; save('history.json', []); self.bm_fill('history')
+        else:
+            self.outer.set_visible_child_name('browser'); self.view().load_uri(uri)
+        return True
+
+    def save_page(self):
+        d = os.path.join(DATA, 'saved'); os.makedirs(d, exist_ok=True)
+        title = re.sub(r'[^\w .-]', '', self.view().get_title() or 'page')[:60] or 'page'
+        f = Gio.File.new_for_path(os.path.join(d, title + '.mhtml'))
+        self.view().save_to_file(f, WebKit2.SaveMode.MHTML, None, lambda v, r: (v.save_to_file_finish(r), self.info('Saved for offline reading.', None)))
+
+    def on_key(self, w, ev):
+        if ev.keyval in (Gdk.KEY_Back, Gdk.KEY_Escape) and not self.url.has_focus():
+            if self.outer.get_visible_child_name() == 'bm': self.outer.set_visible_child_name('browser'); return True
+            if self.tabs and self.view().can_go_back(): self.view().go_back(); return True
+        return False
+
+    def menu(self):
+        m = Gtk.Menu()
+        def item(label, cb):
+            i = Gtk.MenuItem(label=label); i.connect('activate', lambda *_: cb()); m.append(i)
+        def check(label, key, reload=True):
+            i = Gtk.CheckMenuItem(label=label); i.set_active(self.prefs.get(key, False))
+            def t(*_):
+                self.prefs[key] = i.get_active(); save('prefs.json', self.prefs)
+                for tb in self.tabs: tb['view'].set_settings(self.settings_for())
+                if reload: self.view().reload()
+            i.connect('toggled', t); m.append(i)
+        item('New tab', lambda: self.new_tab(HOME_PAGE))
+        item('Bookmarks', lambda: self.show_bookmarks('bookmarks'))
+        item('History', lambda: self.show_bookmarks('history'))
+        item('Saved pages', lambda: self.show_bookmarks('saved'))
+        item('Save for offline reading', self.save_page)
+        item('Downloads folder', lambda: subprocess.Popen(['xdg-open', os.path.join(HOME, 'Downloads')]))
+        m.append(Gtk.SeparatorMenuItem())
+        item('Browser identity…', self.identity); check('YouTube videos in the YouTube app', 'mpv', False)
+        item('Drawing…', self.drawing)
+        item('Performance…', self.performance)
+        item('Text larger', lambda: self.zoom(0.1)); item('Text smaller', lambda: self.zoom(-0.1))
+        m.append(Gtk.SeparatorMenuItem())
+        item('Clear history and cache', self.clear)
+        m.show_all(); m.popup_at_pointer(None)
+
+    def performance(self):
+        """Performance: everything that makes pages lighter, in one place"""
+        d = Gtk.Dialog(title='Performance', transient_for=self, modal=True); d.add_button('Close', Gtk.ResponseType.CLOSE)
+        ca = d.get_content_area(); ca.set_spacing(4); [getattr(ca, f'set_margin_{m}')(14) for m in ('start', 'end', 'top', 'bottom')]
+        def row(label, sub, active, cb):
+            b = Gtk.Box(spacing=10); v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            l1 = Gtk.Label(label=label, xalign=0); l2 = Gtk.Label(label=sub, xalign=0); l2.set_line_wrap(True); l2.set_max_width_chars(48)
+            l2.get_style_context().add_class('dim-label'); v.pack_start(l1, False, False, 0); v.pack_start(l2, False, False, 0)
+            sw = Gtk.Switch(); sw.set_active(active); sw.set_valign(Gtk.Align.CENTER); sw.connect('notify::active', lambda w, p: cb(w.get_active()))
+            b.pack_start(v, True, True, 0); b.pack_end(sw, False, False, 0); ca.pack_start(b, False, False, 6)
+        def pref(key, reload=True):
+            def f(on):
+                self.prefs[key] = on; save('prefs.json', self.prefs)
+                for t in self.tabs:
+                    t['view'].set_settings(self.settings_for()); self.apply_content(t['view'].get_user_content_manager())
+                if reload and self.tabs: self.view().reload()
+            return f
+        row('JavaScript', 'Off stops the scripts of the open pages at once, without reloading.', self.prefs['javascript'], self.js_live)
+        row('Light servers for heavy sites', 'Twitter → Nitter, Reddit → old Reddit, Google search → DuckDuckGo HTML, Medium → Scribe, Wikipedia → mobile. '
+            'Edit the list in ~/.local/share/goya-browser/alternatives.json.', self.prefs.get('alternatives', True), pref('alternatives', False))
+        row('Block ads', 'Ad and tracker servers are not loaded.', self.prefs['adblock'], pref('adblock'))
+        row('Light pages', 'No web fonts, no sound or video that starts by itself, no pop-ups, no scripts of other sites.', self.prefs.get('light', False), pref('light'))
+        row('No heavy effects', 'Smoother scrolling: no animations, blur, shadows, filters or fixed backgrounds.', self.prefs.get('noeffects', False), pref('noeffects'))
+        row('No video players in pages', 'Sites cannot stream video inside the page (it plays in the video or YouTube app). Much lighter.', self.prefs.get('nomse', False), pref('nomse'))
+        row('Low-quality images', 'Pictures come through a public image server (wsrv.nl), at most 480 px, below SD.', self.prefs.get('lowimg', False), pref('lowimg'))
+        row('Load images', 'Off: no pictures at all.', self.prefs['images'], pref('images'))
+        d.show_all(); d.run(); d.destroy()
+
+    def choose(self, title, items, cur, extra=None, radios=None):
+        """a TouchWiz list dialog with round marks; returns the chosen key or None"""
+        d = Gtk.Dialog(title=title, transient_for=self, modal=True); d.add_button('Cancel', Gtk.ResponseType.CANCEL); d.add_button('OK', Gtk.ResponseType.OK)
+        ca = d.get_content_area(); ca.set_spacing(2); [getattr(ca, f'set_margin_{m}')(14) for m in ('start', 'end', 'top', 'bottom')]
+        group = None; btn = {}
+        for k, label in items:
+            r = Gtk.RadioButton.new_with_label_from_widget(group, label); group = group or r; r.set_active(k == cur); btn[k] = r; ca.pack_start(r, False, False, 6)
+        if extra: ca.pack_start(extra, False, False, 6)
+        if radios is not None: radios.update(btn)
+        d.show_all(); res = d.run(); key = next((k for k, r in btn.items() if r.get_active()), None) if res == Gtk.ResponseType.OK else None
+        d.destroy(); return key
+
+    def identity(self):
+        """the user agent: what this browser tells the sites it is"""
+        e = Gtk.Entry(); e.set_text(self.prefs.get('ua_custom', '')); e.set_placeholder_text('My own user agent (for "My own…"): write it, or build it below')
+        # the builder: pick the browser, its version and the system; the text goes into the field (still editable)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.pack_start(e, False, False, 0)
+        grid = Gtk.Grid(column_spacing=8, row_spacing=6)
+        cb_b, cb_v, cb_s = Gtk.ComboBoxText(), Gtk.ComboBoxText(), Gtk.ComboBoxText()
+        for k_, n_, _ in UA_BROWSERS: cb_b.append(k_, n_)
+        for k_, n_ in UA_SYSTEMS: cb_s.append(k_, n_)
+        last = self.prefs.get('ua_build', {})
+        for row_, (lab, cb) in enumerate([('Browser', cb_b), ('Version', cb_v), ('System', cb_s)]):
+            l = Gtk.Label(label=lab); l.set_xalign(0); grid.attach(l, 0, row_, 1, 1); cb.set_hexpand(True); grid.attach(cb, 1, row_, 1, 1)
+        box.pack_start(grid, False, False, 0)
+        radios = {}; busy = [True]
+        def versions(*_):
+            b = cb_b.get_active_id(); cb_v.remove_all()
+            for v in next(x[2] for x in UA_BROWSERS if x[0] == b): cb_v.append(v, v)
+            cb_v.set_active_id(last.get('ver') or '') or cb_v.set_active(0)
+        def build(*_):
+            if busy[0] or not (cb_b.get_active_id() and cb_v.get_active_id() and cb_s.get_active_id()): return
+            e.set_text(make_ua(cb_b.get_active_id(), cb_v.get_active_id(), cb_s.get_active_id()))
+            if 'custom' in radios: radios['custom'].set_active(True)
+        cb_b.connect('changed', versions); cb_b.connect('changed', build); cb_v.connect('changed', build); cb_s.connect('changed', build)
+        cb_b.set_active_id(last.get('browser', 'chrome')); versions(); cb_s.set_active_id(last.get('system', 'win10'))
+        busy[0] = False
+        val = {}   # read the fields while they live: the dialog destroys them
+        def keep(*_): val.update(text=e.get_text(), build={'browser': cb_b.get_active_id(), 'ver': cb_v.get_active_id(), 'system': cb_s.get_active_id()})
+        for w_ in (e, cb_b, cb_v, cb_s): w_.connect('changed', keep)
+        keep()
+        k = self.choose('Browser identity', UAS, self.prefs.get('ua', 'modern' if self.prefs.get('desktop') else 'android5'), box, radios)
+        if k: self.prefs['ua_build'] = val['build']
+        if not k: return
+        self.prefs['ua'] = k; self.prefs['ua_custom'] = val['text'].strip(); save('prefs.json', self.prefs)
+        for t in self.tabs: t['view'].set_settings(self.settings_for())
+        if self.tabs: self.view().reload()
+
+    def drawing(self):
+        k = self.choose('Drawing (after a restart of the browser)', [('smooth', 'Smooth scrolling (CPU pictures, GPU puts them together)'),
+            ('cpu', 'CPU only (the safest, scrolls in steps)'), ('gpu', 'GPU only (test)')], self.prefs.get('drawing', 'smooth'))
+        if k: self.prefs['drawing'] = k; save('prefs.json', self.prefs); self.info('Close and open the browser again to draw this way.', None)
+
+    def zoom(self, d):
+        self.prefs['zoom'] = max(0.5, min(2.0, round(self.prefs.get('zoom', 1.0) + d, 2))); save('prefs.json', self.prefs)
+        for t in self.tabs: t['view'].set_zoom_level(self.prefs['zoom'])
+
+    def clear(self):
+        self.history = []; save('history.json', [])
+        self.ctx.get_website_data_manager().clear(WebKit2.WebsiteDataTypes.DISK_CACHE | WebKit2.WebsiteDataTypes.MEMORY_CACHE, 0, None, None, None)
+        self.info('History and cache cleared.', None)
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE); self.win = None
+    def do_command_line(self, cl):
+        args = [a for a in cl.get_arguments()[1:] if not a.startswith('-')]
+        if not self.win:
+            p = Gtk.CssProvider(); p.load_from_data(make_css())
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            self.win = Browser(self); self.win.new_tab(args[0] if args else HOME_PAGE)
+        elif args: self.win.new_tab(args[0])
+        self.win.present(); return 0
+
+if __name__ == '__main__':
+    sys.exit(App().run(sys.argv))

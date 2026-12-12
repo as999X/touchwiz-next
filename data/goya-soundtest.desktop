@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Sound test
+Comment=Find out why there is no sound
+Exec=goya-soundtest
+Icon=audio-speakers
+Categories=Settings;System;
+NoDisplay=true

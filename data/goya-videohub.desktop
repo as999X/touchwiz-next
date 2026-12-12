@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Video Hub
+Comment=Free films (Internet Archive)
+Exec=goya-videohub
+Icon=goya-videohub
+Categories=AudioVideo;

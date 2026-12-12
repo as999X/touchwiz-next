@@ -1,0 +1,12 @@
+[Unit]
+Description=goya: hardware/desktop report on the FAT partition (goya-report.txt, goya-touch.txt)
+After=graphical.target sddm.service
+Wants=graphical.target
+
+[Service]
+Type=simple
+ExecStartPre=/bin/sleep 15
+ExecStart=/usr/local/sbin/goya-report
+
+[Install]
+WantedBy=graphical.target

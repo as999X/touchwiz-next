@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""tabwiz-make-depth-walls DEST - draws TabWizDE's own two-layer lock screen wallpapers (the clock stands between the
+back picture and the front one (the subjects rise into the clock's place, top left in landscape), like the "depth" lock screens of newer phones). Every picture is drawn here from
+noise and gradients: nothing is downloaded and nothing belongs to anyone else.
+  DEST/<name>/back.jpg   the sky / background, 1280 x 1280
+  DEST/<name>/front.png  the subject in front of the clock (transparent elsewhere)
+Your own pairs: ~/Pictures/Lock screen layers/<name>/back.jpg + front.png (the same sizes are not needed)."""
+import math, os, random, sys
+from PIL import Image, ImageDraw, ImageFilter
+
+N = 1280
+
+def grad(top, bottom, size=(N, N)):
+    im = Image.new('RGB', size); d = ImageDraw.Draw(im)
+    for y in range(size[1]):
+        t = y / (size[1] - 1); d.line([(0, y), (size[0], y)], fill=tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)))
+    return im
+
+def ridge(seed, base, rough, amp, peaks=()):
+    """a mountain line: midpoint displacement + a few chosen peaks (x, height)"""
+    rnd = random.Random(seed); pts = [base + rnd.uniform(-amp, amp) for _ in range(2)]
+    step = 1
+    while len(pts) < N + 1:
+        new = []
+        for i in range(len(pts) - 1):
+            new += [pts[i], (pts[i] + pts[i + 1]) / 2 + rnd.uniform(-amp, amp) * rough ** step]
+        new.append(pts[-1]); pts = new; step += 1
+    xs = [i * N / (len(pts) - 1) for i in range(len(pts))]
+    ys = []
+    for x, y in zip(xs, pts):
+        for px, ph, pw in peaks: y = min(y, ph + abs(x - px) * pw + rnd.uniform(0, 6))
+        ys.append(y)
+    return list(zip(xs, ys))
+
+def silhouette(line, colour, alpha=255):
+    im = Image.new('RGBA', (N, N), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    d.polygon(line + [(N, N), (0, N)], fill=colour + (alpha,)); return im
+
+def stars(im, n, seed, maxy):
+    rnd = random.Random(seed); d = ImageDraw.Draw(im)
+    for _ in range(n):
+        x, y, r = rnd.uniform(0, N), rnd.uniform(0, maxy), rnd.choice((1, 1, 1, 1.5, 2)); b = rnd.randint(150, 255)
+        d.ellipse([x - r, y - r, x + r, y + r], fill=(b, b, min(255, b + 20)))
+
+def glow(im, cx, cy, r, colour, strength=0.8):
+    g = Image.new('RGBA', (N, N), (0, 0, 0, 0)); d = ImageDraw.Draw(g)
+    for k in range(40, 0, -1):
+        rr = r * k / 10; a = int(255 * strength * (1 - k / 40) ** 2)
+        d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=colour + (a,))
+    return Image.alpha_composite(im.convert('RGBA'), g.filter(ImageFilter.GaussianBlur(r / 3)))
+
+def save(dest, name, back, front):
+    d = os.path.join(dest, name); os.makedirs(d, exist_ok=True)
+    back.convert('RGB').save(os.path.join(d, 'back.jpg'), quality=90); front.save(os.path.join(d, 'front.png'), optimize=True)
+
+def mountains(dest):
+    back = grad((40, 34, 92), (250, 150, 90))
+    back = glow(back, 640, 700, 70, (255, 214, 150), 0.9)
+    d = ImageDraw.Draw(back); d.ellipse([590, 650, 690, 750], fill=(255, 236, 200))
+    for i, col in enumerate(((122, 86, 140), (98, 66, 120)), 1):
+        back = Image.alpha_composite(back, silhouette(ridge(10 + i, 760 + i * 40, 0.55, 140, ()), col))
+    front = Image.new('RGBA', (N, N), (0, 0, 0, 0))
+    for seed, col, base, peaks in ((21, (70, 44, 92), 900, ((240, 385, 1.25),)), (22, (44, 26, 64), 1010, ((820, 560, 1.1), (520, 700, 0.9)))):
+        front = Image.alpha_composite(front, silhouette(ridge(seed, base, 0.55, 120, peaks), col))
+    save(dest, 'Mountains at dusk', back, front)
+
+def city(dest):
+    back = grad((8, 14, 40), (40, 60, 120)); stars(back, 420, 5, 760)
+    back = glow(back, 900, 330, 46, (200, 210, 255), 0.6); d = ImageDraw.Draw(back); d.ellipse([862, 292, 938, 368], fill=(235, 238, 250))
+    d.ellipse([882, 286, 950, 354], fill=(16, 26, 62))   # the crescent
+    front = Image.new('RGBA', (N, N), (0, 0, 0, 0)); fd = ImageDraw.Draw(front); rnd = random.Random(7)
+    x = -10
+    while x < N:
+        w = rnd.randint(50, 130); tall = rnd.choice((0, 0, 1)); h = rnd.randint(260, 420) + (rnd.randint(150, 330) if tall else 0)
+        if 150 < x < 320: h = 920   # the tower stands in front of the lock screen clock (top left)
+        top = N - h; c = (12 + rnd.randint(0, 10), 16 + rnd.randint(0, 10), 34 + rnd.randint(0, 14), 255)
+        fd.rectangle([x, top, x + w, N], fill=c)
+        if 150 < x < 320: fd.polygon([(x + w * 0.2, top), (x + w * 0.5, top - 140), (x + w * 0.8, top)], fill=c); fd.line([(x + w * 0.5, top - 140), (x + w * 0.5, top - 210)], fill=c, width=4)
+        for wy in range(int(top) + 18, N - 10, 22):
+            for wx in range(x + 8, x + w - 8, 16):
+                if rnd.random() < 0.33: fd.rectangle([wx, wy, wx + 7, wy + 10], fill=(255, 214, 120, rnd.randint(160, 255)))
+        x += w + rnd.randint(-6, 8)
+    save(dest, 'Night city', back, front)
+
+def forest(dest):
+    back = grad((150, 205, 210), (236, 244, 232)); back = glow(back, 380, 520, 90, (255, 250, 220), 0.7)
+    back = Image.alpha_composite(back.convert('RGBA'), silhouette(ridge(31, 760, 0.5, 70, ()), (120, 160, 160)))
+    back = Image.alpha_composite(back, silhouette(ridge(32, 840, 0.5, 50, ()), (92, 132, 130)))
+    front = Image.new('RGBA', (N, N), (0, 0, 0, 0)); fd = ImageDraw.Draw(front); rnd = random.Random(3)
+    def pine(cx, base, h, c):
+        w = h * 0.36
+        for k in range(7):
+            t0, t1 = k / 7, (k + 1.4) / 7
+            fd.polygon([(cx, base - h * (1 - t0)), (cx - w * t1, base - h * (1 - t1) + h * 0.12), (cx + w * t1, base - h * (1 - t1) + h * 0.12)], fill=c)
+        fd.rectangle([cx - h * 0.02, base - h * 0.06, cx + h * 0.02, base + 10], fill=c)
+    for i in range(26):
+        cx = rnd.uniform(-40, N + 40); h = rnd.uniform(260, 520); pine(cx, N - rnd.uniform(0, 120), h, (52, 84, 74, 255))
+    for cx, h in ((240, 960), (1130, 900), (560, 560), (760, 620)):
+        pine(cx, N + 20, h, (24, 48, 42, 255))
+    save(dest, 'Pine forest', back, front)
+
+def dunes(dest):
+    back = grad((90, 150, 220), (250, 210, 160)); back = glow(back, 960, 640, 60, (255, 240, 200), 0.8)
+    d = ImageDraw.Draw(back); d.ellipse([920, 600, 1000, 680], fill=(255, 246, 220))
+    front = Image.new('RGBA', (N, N), (0, 0, 0, 0))
+    for seed, base, col, amp, peaks in ((41, 860, (226, 162, 100), 60, ((250, 395, 0.6),)), (42, 960, (198, 128, 74), 50, ((900, 760, 0.5),)), (43, 1080, (160, 96, 56), 40, ())):
+        front = Image.alpha_composite(front, silhouette(ridge(seed, base, 0.45, amp, peaks), col))
+    save(dest, 'Desert dunes', back, front)
+
+if __name__ == '__main__':
+    dest = sys.argv[1] if len(sys.argv) > 1 else '/usr/local/share/tabwiz/lockdepth'
+    for f in (mountains, city, forest, dunes): f(dest)
+    print('  lock screen layers:', ', '.join(sorted(os.listdir(dest))))

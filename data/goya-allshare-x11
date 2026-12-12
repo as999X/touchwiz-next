@@ -1,0 +1,9 @@
+#!/bin/sh
+# goya-allshare-x11 COMMAND...: an X11 desktop (XFCE ...) inside AllShare's second desktop: a rootful Xwayland
+# window that fills it, then the desktop's session in it (its own D-Bus session)
+n=5; while [ -e "/tmp/.X11-unix/X$n" ] || [ -e "/tmp/.X$n-lock" ]; do n=$((n + 1)); done
+Xwayland ":$n" -geometry "${GOYA_SIZE:-1280x672}" -decorate -noreset >/dev/null 2>&1 &
+X=$!
+i=0; while [ $i -lt 40 ] && [ ! -e "/tmp/.X11-unix/X$n" ]; do sleep 0.25; i=$((i + 1)); done
+DISPLAY=":$n" GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb XDG_SESSION_TYPE=x11 WAYLAND_DISPLAY= dbus-run-session -- sh -c "$*"
+kill $X 2>/dev/null

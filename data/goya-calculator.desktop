@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Comment=Calculator
+Exec=goya-calculator
+Icon=accessories-calculator
+Categories=Utility;Calculator;
+StartupWMClass=goya-calculator

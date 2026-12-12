@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Photo editor
+Comment=Edit pictures
+Exec=goya-photoeditor %f
+Icon=goya-photoeditor
+Categories=Graphics;
+MimeType=image/jpeg;image/png;
+StartupWMClass=goya-photoeditor

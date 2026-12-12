@@ -1,0 +1,38 @@
+#!/bin/sh
+# goya-allshare-desktop list | start ID | stop | running
+# AllShare Play's second desktop: a TabWizDE of its own at 1280x720 that only the TV or PC shows and uses, with
+# its own sound (sink tabwiz_allshare2) and its own apps; the tablet goes on as before. ID: "tabwiz", or the chosen
+# environment ("x11:xfce", "wayland:phosh" ...) which then opens inside it.
+R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}; D=$R/allshare2; PIDF=$D/pid
+running() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
+field() { grep -m1 "^$1=" "$2" | cut -d= -f2-; }
+case "$1" in
+list)
+	echo "tabwiz|TabWizDE"
+	for f in /usr/share/xsessions/*.desktop /usr/share/wayland-sessions/*.desktop; do
+		[ -f "$f" ] || continue
+		id=$(basename "$f" .desktop); case "$id" in goya-desktop|tabwiz*|*-wayland) continue ;; esac
+		case "$f" in */xsessions/*) t=x11 ;; *) t=wayland ;; esac
+		echo "$t:$id|$(field Name "$f")"
+	done ;;
+running) running ;;
+stop)
+	if running; then P=$(cat "$PIDF"); kill -TERM "-$P" 2>/dev/null || kill -TERM "$P"; sleep 1; kill -KILL "-$P" 2>/dev/null; fi
+	rm -f "$PIDF"; goya-allshare-sound off tabwiz_allshare2 ;;
+start)
+	"$0" stop
+	mkdir -p "$D"; chmod 700 "$D"; rm -f "$D"/wayland-* "$D/goya-cast.sock"
+	RUN=""
+	case "$2" in
+	x11:*) f=/usr/share/xsessions/${2#x11:}.desktop; [ -f "$f" ] && RUN="goya-allshare-x11 $(field Exec "$f")" ;;
+	wayland:*) f=/usr/share/wayland-sessions/${2#wayland:}.desktop; [ -f "$f" ] && RUN="env WLR_BACKENDS=wayland WLR_RENDERER=pixman $(field Exec "$f")" ;;
+	esac
+	goya-allshare-sound on tabwiz_allshare2
+	env XDG_RUNTIME_DIR="$D" PIPEWIRE_RUNTIME_DIR="$R" PULSE_SERVER="unix:$R/pulse/native" PULSE_SINK=tabwiz_allshare2 GOYA_CAST_SINK=tabwiz_allshare2 \
+		GOYA_SECOND=1 GOYA_SECOND_RUN="$RUN" GOYA_SIZE=1280x720 WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
+		setsid dbus-run-session -- goya-desktop > "$D/log" 2>&1 &
+	echo $! > "$PIDF"
+	i=0; while [ $i -lt 40 ] && [ ! -S "$D/goya-cast.sock" ]; do sleep 0.25; i=$((i + 1)); done
+	[ -S "$D/goya-cast.sock" ] || { echo "the second desktop did not start (see $D/log)" >&2; exit 1; } ;;
+*) echo "usage: goya-allshare-desktop list | start ID | stop | running" >&2; exit 2 ;;
+esac

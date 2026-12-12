@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Music Hub
+Comment=Music from YouTube through free servers: top tracks, genres, playlists
+Exec=goya-musichub
+Icon=goya-musichub
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=goya-musichub

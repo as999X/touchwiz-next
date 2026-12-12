@@ -1,0 +1,29 @@
+#!/bin/bash
+# goya-apt: the only command Goya Store runs as root (via sudo without a password).
+#   goya-apt update | upgrade | install PKG... | remove PKG...
+# Prints apt status-fd lines (dlstatus:/pmstatus:) on stdout for the progress bar.
+set -u
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+APT=(apt-get -y -q -o APT::Status-Fd=1 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+# never removed through the store
+PROTECT='^(goya-.*|greetd|systemd|systemd-sysv|udev|dbus|libc6|bash|coreutils|apt|dpkg|sudo|network-manager|xwayland|squeekboard|python3|python3-gi|gir1.2-gtk-3.0|libwlroots-0.18|linics-.*|firmware-.*|mesa-.*|libgl1-mesa-dri|wireplumber|pipewire.*|phosh|phoc|xfce4|xfce4-session|xfwm4)$'
+valid() { for p in "$@"; do [[ "$p" =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || { echo "bad package name: $p" >&2; exit 2; }; done; }
+cmd=${1:-}; shift || true
+case "$cmd" in
+update)  exec "${APT[@]}" update ;;
+upgrade) "${APT[@]}" update >/dev/null 2>&1; exec "${APT[@]}" --no-install-recommends upgrade ;;
+install)
+	[ $# -ge 1 ] || exit 2; valid "$@"
+	# newer versions from backports when the package has one (e.g. telegram-desktop)
+	TARGET=()
+	for p in "$@"; do apt-cache policy "$p" 2>/dev/null | grep -q -- '-backports' && TARGET=(-t trixie-backports); done
+	exec "${APT[@]}" --no-install-recommends "${TARGET[@]}" install "$@" ;;
+remove)
+	[ $# -ge 1 ] || exit 2; valid "$@"
+	for p in "$@"; do echo "$p" | grep -Eq "$PROTECT" && { echo "$p is part of the system and cannot be removed here" >&2; exit 3; }; done
+	gone=$(apt-get -s remove "$@" 2>/dev/null | awk '/^Remv /{print $2}')
+	for p in $gone; do echo "$p" | grep -Eq "$PROTECT" && { echo "removing $* would also remove $p (system package); cancelled" >&2; exit 3; }; done
+	[ "$(echo "$gone" | wc -w)" -le 8 ] || { echo "removing $* would remove $(echo $gone | wc -w) packages: $gone; cancelled" >&2; exit 3; }
+	exec "${APT[@]}" remove "$@" ;;
+*) echo "usage: goya-apt update|upgrade|install PKG...|remove PKG..." >&2; exit 2 ;;
+esac

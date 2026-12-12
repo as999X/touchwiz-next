@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>AllShare Play</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:Roboto,"Droid Sans",Arial,sans-serif;color:#fff}
+#s,#m{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;-webkit-user-drag:none;user-select:none;-webkit-user-select:none;touch-action:none;cursor:default}
+#msg{position:absolute;left:0;right:0;top:45%;text-align:center;font-size:18px;color:#ccc}
+#kbd{position:absolute;left:-1000px;top:0;opacity:0}
+#chip{position:absolute;right:12px;bottom:12px;padding:8px 14px;border-radius:18px;background:rgba(0,0,0,.65);color:#fff;font-size:14px;display:none;cursor:pointer}
+</style></head><body>
+<canvas id="s" width="800" height="469"></canvas><img id="m" alt="" draggable="false" style="display:none">
+<div id="msg">Connecting to the tablet...</div>
+<input id="kbd" autocomplete="off" autocapitalize="off"><div id="chip"></div><audio id="au" preload="none"></audio>
+<script>
+var img=document.getElementById('s'),msg=document.getElementById('msg'),bar=document.createElement('div'),st={};
+var control=true,q=[],busy=false,down=false,lastMove=0,n=0,frames=0,shown=0;
+var ctx=img.getContext('2d'),W=0,H=0;
+/* the picture: the changed parts ("tiles") painted into the canvas, the fastest; without fetch streams: MJPEG,
+   then one picture after another (old TV browsers) */
+function useImg(){var m=document.getElementById('m');img.style.display='none';m.style.display='';img=m;
+ img.onload=function(){msg.style.display='none'};img.onerror=function(){single()};img.src='/stream.mjpg';
+ setTimeout(function(){if(!img.naturalWidth)single()},4000)}
+function single(){img.onload=function(){msg.style.display='none';setTimeout(next,30)};img.onerror=function(){msg.style.display='';msg.innerHTML='Not sharing right now.';setTimeout(next,1500)};next()}
+function next(){n++;img.src='/frame.jpg?'+n}
+function tiles(){
+ fetch('/tiles',{cache:'no-store'}).then(function(r){
+  var rd=r.body.getReader(),buf=new Uint8Array(0);
+  function more(){return rd.read().then(function(x){if(x.done)throw 'end';var b=new Uint8Array(buf.length+x.value.length);b.set(buf);b.set(x.value,buf.length);buf=b})}
+  function u16(o){return buf[o]|(buf[o+1]<<8)}
+  function step(){
+   if(buf.length<20)return more().then(step);
+   var len=(buf[16]|(buf[17]<<8)|(buf[18]<<16))+buf[19]*16777216;
+   if(buf.length<20+len)return more().then(step);
+   var x=u16(4),y=u16(6),fw=u16(12),fh=u16(14),jpg=buf.slice(20,20+len);buf=buf.slice(20+len);
+   if(fw!=W||fh!=H){W=img.width=fw;H=img.height=fh}
+   return createImageBitmap(new Blob([jpg],{type:'image/jpeg'})).then(function(bm){ctx.drawImage(bm,x,y);if(bm.close)bm.close();frames++;msg.style.display='none'}).then(step)}
+  return step()}).catch(function(){setTimeout(tiles,1000)})}
+if(window.fetch&&window.ReadableStream&&window.createImageBitmap)tiles();else useImg();
+setInterval(function(){shown=frames;frames=0},1000);
+/* where the picture is drawn inside the element (object-fit: contain) */
+function pos(cx,cy){var r=img.getBoundingClientRect(),iw=img.naturalWidth||img.width||r.width,ih=img.naturalHeight||img.height||r.height,k=Math.min(r.width/iw,r.height/ih),w=iw*k,h=ih*k,x0=r.left+(r.width-w)/2,y0=r.top+(r.height-h)/2;
+ return [Math.max(0,Math.min(1,(cx-x0)/w)).toFixed(4),Math.max(0,Math.min(1,(cy-y0)/h)).toFixed(4),cx>=x0&&cx<=x0+w&&cy>=y0&&cy<=y0+h]}
+/* input goes in order, a few lines at a time */
+function send(l){if(!control)return;q.push(l);flush()}
+function flush(){if(busy||!q.length)return;busy=true;var b=q.join('\n')+'\n';q=[];var x=new XMLHttpRequest();x.open('POST','/in',true);
+ x.onload=function(){busy=false;if(x.responseText=='no'){control=false;st.textContent='(view only)'}flush()};x.onerror=function(){busy=false;setTimeout(flush,300)};x.send(b)}
+function dn(cx,cy){var p=pos(cx,cy);if(!p[2])return false;down=true;send('d '+p[0]+' '+p[1]);return true}
+function mv(cx,cy){if(!down)return;var t=Date.now();if(t-lastMove<16)return;lastMove=t;var p=pos(cx,cy);send('m '+p[0]+' '+p[1])}
+function up(){if(!down)return;down=false;send('u')}
+var tgt=document.body;tgt.addEventListener('mousedown',function(e){if(bar.contains(e.target))return;if(e.button==0&&dn(e.clientX,e.clientY))e.preventDefault();if(document.activeElement==kb)kb.blur()});
+window.addEventListener('mousemove',function(e){mv(e.clientX,e.clientY)});
+window.addEventListener('mouseup',up);
+tgt.addEventListener('touchstart',function(e){if(bar.contains(e.target))return;var t=e.changedTouches[0];if(dn(t.clientX,t.clientY))e.preventDefault()},{passive:false});
+tgt.addEventListener('touchmove',function(e){var t=e.changedTouches[0];mv(t.clientX,t.clientY);e.preventDefault()},{passive:false});
+tgt.addEventListener('touchend',function(e){up();e.preventDefault()},{passive:false});
+tgt.addEventListener('wheel',function(e){var p=pos(e.clientX,e.clientY);if(p[2]){send('w '+p[0]+' '+p[1]+' '+Math.round(e.deltaY));e.preventDefault()}},{passive:false});
+tgt.addEventListener('contextmenu',function(e){e.preventDefault()});
+/* the PC keyboard: the key's place (e.code) -> the Linux key number; the tablet applies its own layout */
+var K={Escape:1,Digit1:2,Digit2:3,Digit3:4,Digit4:5,Digit5:6,Digit6:7,Digit7:8,Digit8:9,Digit9:10,Digit0:11,Minus:12,Equal:13,Backspace:14,Tab:15,
+KeyQ:16,KeyW:17,KeyE:18,KeyR:19,KeyT:20,KeyY:21,KeyU:22,KeyI:23,KeyO:24,KeyP:25,BracketLeft:26,BracketRight:27,Enter:28,ControlLeft:29,
+KeyA:30,KeyS:31,KeyD:32,KeyF:33,KeyG:34,KeyH:35,KeyJ:36,KeyK:37,KeyL:38,Semicolon:39,Quote:40,Backquote:41,ShiftLeft:42,Backslash:43,
+KeyZ:44,KeyX:45,KeyC:46,KeyV:47,KeyB:48,KeyN:49,KeyM:50,Comma:51,Period:52,Slash:53,ShiftRight:54,NumpadMultiply:55,AltLeft:56,Space:57,CapsLock:58,
+F1:59,F2:60,F3:61,F4:62,F5:63,F6:64,F7:65,F8:66,F9:67,F10:68,Numpad7:71,Numpad8:72,Numpad9:73,NumpadSubtract:74,Numpad4:75,Numpad5:76,Numpad6:77,
+NumpadAdd:78,Numpad1:79,Numpad2:80,Numpad3:81,Numpad0:82,NumpadDecimal:83,IntlBackslash:86,F11:87,F12:88,NumpadEnter:96,ControlRight:97,
+NumpadDivide:98,AltRight:100,Home:102,ArrowUp:103,PageUp:104,ArrowLeft:105,ArrowRight:106,End:107,ArrowDown:108,PageDown:109,Insert:110,Delete:111,
+MetaLeft:125,MetaRight:126,ContextMenu:127};
+var kb=document.getElementById('kbd'),held={};
+function key(e,d){var c=K[e.code];if(!c)return;
+ if(clip&&(e.ctrlKey||e.metaKey)&&e.code=='KeyV'){if(d)kb.focus();return}
+ if(clip&&d&&(e.ctrlKey||e.metaKey)&&(e.code=='KeyC'||e.code=='KeyX')){wantCopy=Date.now();pollClip()}if(d&&held[c]&&!e.repeat)return;if(d)held[c]=1;else delete held[c];
+ if(!(e.ctrlKey&&(e.code=='KeyR'||e.code=='F5'))&&e.code!='F11'&&e.code!='F12')e.preventDefault();
+ if(d&&e.repeat)return;send((d?'kd ':'ku ')+c)}
+document.addEventListener('keydown',function(e){key(e,true)});
+document.addEventListener('keyup',function(e){key(e,false)});
+window.addEventListener('blur',function(){held={};down=false;send('r')});
+/* sound: the tablet's sound plays here (the browser needs one click first) */
+var au=document.getElementById('au'),chip=document.getElementById('chip'),sound=false,chipT=0;
+function toast(t,ms){chip.textContent=t;chip.style.display='';clearTimeout(chipT);if(ms)chipT=setTimeout(function(){chip.style.display='none'},ms)}
+function playSound(){if(!sound||!au.paused)return;var ogg=au.canPlayType&&au.canPlayType('audio/ogg; codecs="opus"');
+ au.src=(ogg?'/audio.ogg':'/audio.mp3')+'?'+Date.now();var p=au.play();if(p&&p.then)p.then(function(){if(chip.textContent.indexOf('sound')>=0)chip.style.display='none'}).catch(function(){})}
+au.onerror=au.onended=function(){if(sound)setTimeout(function(){au.src='';playSound()},1500)};
+['mousedown','touchstart','keydown'].forEach(function(t){document.addEventListener(t,playSound,true)});
+chip.addEventListener('mousedown',function(e){e.stopPropagation();playSound()},true);
+/* the clipboard: Ctrl+V pastes this computer's text on the tablet; Ctrl+C copies the tablet's text here */
+var clip=false,clipSeq=0,clipText='',polling=false,wantCopy=0;
+function copyNow(){var t=document.createElement('textarea');t.value=clipText;t.style.position='fixed';t.style.left='-1000px';document.body.appendChild(t);t.select();
+ var ok=false;try{ok=document.execCommand('copy')}catch(e){}document.body.removeChild(t);return ok}
+function pollClip(){if(!clip||polling)return;polling=true;var x=new XMLHttpRequest();x.open('GET','/clip?since='+clipSeq,true);
+ x.onload=function(){polling=false;try{var c=JSON.parse(x.responseText);clip=c.on;if(c.seq!=clipSeq){clipSeq=c.seq;clipText=c.text;
+  if(Date.now()-wantCopy<4000){wantCopy=0;toast(copyNow()?'Copied from the tablet':'Press Ctrl+C again to copy',2000)}}}catch(e){}if(clip)setTimeout(pollClip,50)};
+ x.onerror=function(){polling=false;setTimeout(pollClip,2000)};x.send()}
+document.addEventListener('copy',function(e){if(!clip)return;e.clipboardData.setData('text/plain',clipText);e.preventDefault()});
+document.addEventListener('paste',function(e){if(!clip||!control)return;var t=e.clipboardData.getData('text/plain');e.preventDefault();if(!t)return;
+ kb.blur();var x=new XMLHttpRequest();x.open('POST','/clipset',true);x.setRequestHeader('Content-Type','text/plain;charset=utf-8');x.send(t);toast('Pasted on the tablet',1500)});
+/* the buttons */
+function press(c){send('kd '+c);send('ku '+c)}
+function state(){var x=new XMLHttpRequest();x.open('GET','/state',true);x.onload=function(){try{var s=JSON.parse(x.responseText);control=s.control;if(s.sound&&!sound){sound=true;toast('Click the picture for sound')}if(!s.sound&&sound){sound=false;au.pause();au.src=''}
+ if(s.clip&&!clip){clip=true;pollClip()}clip=s.clip;st.textContent=s.on?((s.control?'- you can use the mouse and the keyboard':'(view only)')+' - '+shown+' fps'):'- not sharing'}catch(e){}};x.send()}
+state();setInterval(state,2000);
+</script></body></html>

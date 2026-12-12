@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=YouTube
+Comment=Watch videos
+Exec=goya-youtube
+Icon=goya-youtube
+Categories=AudioVideo;Video;Network;

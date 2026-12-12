@@ -1,0 +1,14 @@
+[Unit]
+Description=TouchWiz Next: compressed swap in RAM (zram, size in Settings > Memory)
+DefaultDependencies=no
+After=systemd-modules-load.service
+Before=swap.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/goya-zram
+ExecStop=/sbin/swapoff /dev/zram0
+
+[Install]
+WantedBy=swap.target

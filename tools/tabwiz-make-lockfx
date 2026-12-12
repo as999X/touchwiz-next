@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""tabwiz-make-lockfx - draws TabWizDE's own lock screen pictures (no Samsung files):
+   data/lockfx/light_*.png   the Light unlock effect (a lens flare: light, glow, streak, ring, ghosts, dust, vignette)
+   data/lockfx/bubble_*.png  the Bubbles unlock effect (soap bubbles)
+   data/live/<name>/NNNN.jpg live wallpapers that loop (frames + fps), played by goya-livewall
+Run once by the developer; the pictures are shipped in goya-desktop/data. Needs numpy + Pillow."""
+import math, os, sys
+import numpy as np
+from PIL import Image, ImageFilter
+
+OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
+FX = os.path.join(OUT, 'lockfx'); os.makedirs(FX, exist_ok=True)
+
+def grid(n, m=None):
+    m = m or n
+    y, x = np.mgrid[0:m, 0:n].astype(np.float32)
+    return (x + 0.5) / n * 2 - 1, (y + 0.5) / m * 2 - 1
+
+def rgba(r, g, b, a):
+    arr = np.stack([np.clip(c, 0, 1) for c in (r, g, b, a)], -1)
+    return Image.fromarray((arr * 255 + 0.5).astype(np.uint8), 'RGBA')
+
+def save(im, name): im.save(os.path.join(FX, name + '.png'), optimize=True)
+
+# ---------------------------------------------------------------- Light
+def light():
+    x, y = grid(256); r = np.hypot(x, y); th = np.arctan2(y, x)
+    core = np.exp(-(r / 0.10) ** 2)
+    halo = np.exp(-(r / 0.38) ** 2) * 0.55
+    rays = (np.abs(np.cos(th * 2)) ** 40 + 0.6 * np.abs(np.cos(th * 2 + math.pi / 4)) ** 60) * np.exp(-(r / 0.75) ** 2) * 0.8
+    a = np.clip(core + halo + rays, 0, 1) * (r < 1)
+    w = np.clip(core * 1.2 + 0.3, 0, 1)
+    save(rgba(np.ones_like(a), 0.92 + 0.08 * w, 0.78 + 0.22 * w, a), 'light_light')
+    x, y = grid(512); r = np.hypot(x, y)
+    a = np.exp(-(r / 0.55) ** 2) * 0.45 * (r < 1)
+    save(rgba(0.75 + 0 * a, 0.88 + 0 * a, 1 + 0 * a, a), 'light_hover')
+    x, y = grid(1024, 64)
+    a = np.exp(-(y / 0.22) ** 2) * np.exp(-(np.abs(x) / 0.55) ** 1.4) * 0.9
+    save(rgba(0.55 + 0.45 * np.exp(-(np.abs(x) / 0.1) ** 2), 0.75 + 0.25 * a, 1 + 0 * a, a), 'light_long')
+    x, y = grid(256); r = np.hypot(x, y)
+    ring = np.exp(-((r - 0.82) / 0.035) ** 2) * 0.85 + np.exp(-((r - 0.82) / 0.12) ** 2) * 0.25
+    save(rgba(0.85 + 0 * r, 0.93 + 0 * r, 1 + 0 * r, ring * (r < 1)), 'light_ring')
+    hue = (r - 0.55) / 0.35
+    band = np.exp(-((r - 0.75) / 0.12) ** 2) * 0.45
+    R = np.clip(1.5 - np.abs(hue * 3 - 2.4), 0, 1); G = np.clip(1.5 - np.abs(hue * 3 - 1.4), 0, 1); B = np.clip(1.5 - np.abs(hue * 3 - 0.4), 0, 1)
+    save(rgba(R, G, B, band * (r < 1)), 'light_rainbow')
+    for nm, col in (('hex_b', (0.35, 0.6, 1.0)), ('hex_g', (0.4, 1.0, 0.6)), ('hex_o', (1.0, 0.65, 0.3))):
+        x, y = grid(128); th = np.arctan2(y, x); r = np.hypot(x, y)
+        hx = r * np.cos((th % (math.pi / 3)) - math.pi / 6) / math.cos(math.pi / 6)   # distance to a hexagon's edge
+        body = np.clip((0.9 - hx) / 0.08, 0, 1)
+        edge = np.exp(-((hx - 0.86) / 0.04) ** 2)
+        a = body * (0.16 + 0.22 * (1 - hx)) + edge * 0.35
+        save(rgba(col[0] + 0 * a, col[1] + 0 * a, col[2] + 0 * a, a), 'light_' + nm)
+    rng = np.random.default_rng(4)
+    im = Image.new('RGBA', (256, 256))
+    dot = Image.new('RGBA', (12, 12)); xx, yy = grid(12); dd = np.hypot(xx, yy)
+    dot = rgba(1 + 0 * dd, 1 + 0 * dd, 1 + 0 * dd, np.exp(-(dd / 0.45) ** 2))
+    for _ in range(70):
+        ang = rng.uniform(0, 2 * math.pi); rr = rng.uniform(0.15, 0.95) * 118
+        s = int(rng.uniform(4, 12)); d = dot.resize((s, s))
+        d.putalpha(d.getchannel('A').point(lambda v, k=rng.uniform(0.3, 0.9): int(v * k)))
+        im.alpha_composite(d, (int(128 + rr * math.cos(ang) - s / 2), int(128 + rr * math.sin(ang) - s / 2)))
+    save(im, 'light_particle')
+    x, y = grid(512, 300); r = np.hypot(x, y)
+    a = np.clip((r - 0.55) / 0.9, 0, 1) ** 1.5 * 0.75
+    save(rgba(0 * a, 0 * a, 0.03 + 0 * a, a), 'light_vignet')
+
+# ---------------------------------------------------------------- Bubbles
+def bubble(n, tint, seed):
+    x, y = grid(n); r = np.hypot(x, y)
+    inside = r < 0.98
+    rim = np.exp(-((r - 0.93) / 0.05) ** 2) * 0.85
+    body = 0.06 + 0.10 * r ** 3
+    # thin-film colours along the rim
+    th = np.arctan2(y, x)
+    film = 0.5 + 0.5 * np.sin(th * 2 + seed + r * 6)
+    hx, hy = x + 0.38, y + 0.42
+    spec = np.exp(-((np.hypot(hx * 1.3, hy * 0.9)) / 0.17) ** 2) * 0.95
+    crescent = np.exp(-((r - 0.8) / 0.06) ** 2) * np.clip((x + y - 0.4) / 0.6, 0, 1) ** 2 * 0.3
+    a = np.clip(body + rim + spec + crescent, 0, 1) * inside * np.clip((0.99 - r) / 0.02, 0, 1)
+    R = tint[0] * (1 - 0.3 * film) + 0.3 * film + spec + crescent
+    G = tint[1] * (1 - 0.2 * film) + 0.2 * (1 - film) + spec + crescent
+    B = tint[2] + spec + crescent
+    return rgba(R, G, B, a)
+
+def bubbles():
+    for i, t in enumerate(((0.75, 0.9, 1.0), (0.9, 0.8, 1.0), (0.8, 1.0, 0.9), (1.0, 0.92, 0.8))):
+        save(bubble(256, t, i * 1.7), 'bubble_%d' % i)
+
+# ---------------------------------------------------------------- live wallpapers (frames that loop)
+N, FPS, S = 96, 16, 768
+
+def write(name, frames_fn):
+    d = os.path.join(OUT, 'live', name); os.makedirs(d, exist_ok=True)
+    for f in os.listdir(d): os.remove(os.path.join(d, f))
+    for k in range(N):
+        frames_fn(k / N).convert('RGB').save(os.path.join(d, '%04d.jpg' % k), quality=82, optimize=True)
+    open(os.path.join(d, 'fps'), 'w').write('%d\n' % FPS)
+
+def live_bubbles():
+    x, y = grid(S)
+    bg = rgba(0.02 + 0.06 * (y + 1), 0.18 + 0.18 * (y + 1), 0.38 + 0.2 * (y + 1), np.ones_like(x))
+    rays = rgba(np.ones_like(x), np.ones_like(x), np.ones_like(x), np.clip(0.10 * (np.sin(x * 9 + y * 2) * 0.5 + 0.5) * (1 - y) * 0.5, 0, 1))
+    bg.alpha_composite(rays)
+    rng = np.random.default_rng(7)
+    spr = [bubble(160, t, i) for i, t in enumerate(((0.75, 0.9, 1.0), (0.85, 0.85, 1.0), (0.8, 1.0, 0.95)))]
+    B = []
+    for _ in range(46):
+        s = int(rng.uniform(14, 110) ** 1.0); B.append((rng.uniform(0, S), rng.uniform(0, 1), s, 1,
+            rng.uniform(4, 22), int(rng.integers(1, 3)), rng.uniform(0, 2 * math.pi), spr[int(rng.integers(0, 3))].resize((s, s), Image.LANCZOS)))
+    def frame(t):
+        im = bg.copy()
+        for x0, y0, s, laps, wob, wf, ph, sp in sorted(B, key=lambda b: b[2]):
+            span = S + s * 2
+            yy = ((y0 - t * laps) % 1.0) * span - s
+            xx = x0 + wob * math.sin(2 * math.pi * wf * t + ph)
+            im.alpha_composite(sp, (int(xx - s / 2), int(yy)))
+        return im
+    write('bubbles', frame)
+
+def live_aurora():
+    x, y = grid(S)
+    rng = np.random.default_rng(3)
+    stars = np.zeros((S, S), np.float32); ph = np.zeros((S, S), np.float32)
+    for _ in range(260):
+        i, j = rng.integers(0, S, 2); stars[i, j] = rng.uniform(0.3, 1); ph[i, j] = rng.uniform(0, 6.28)
+    stars = np.asarray(Image.fromarray((stars * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7)), np.float32) / 255 * 3
+    def frame(t):
+        w = 2 * math.pi * t
+        sky = np.stack([0.01 + 0.03 * (y + 1), 0.02 + 0.06 * (y + 1), 0.08 + 0.12 * (y + 1)], -1)
+        tw = stars * (0.6 + 0.4 * np.sin(w * 2 + ph * 0 + x * 40))[..., None] if False else stars[..., None]
+        img = sky + tw * 0.6
+        for k, (col, off, amp, fr) in enumerate((((0.2, 1.0, 0.55), 0.25, 0.14, 1), ((0.55, 0.3, 1.0), 0.0, 0.12, 2), ((0.1, 0.8, 0.9), 0.4, 0.1, 1))):
+            c = off + amp * np.sin(x * (2.2 + k) + w * fr + k) + 0.06 * np.sin(x * 7 - w * fr * 2 + k)
+            dist = y - c
+            curtain = np.exp(-np.clip(-dist, 0, None) / 0.45) * np.exp(-np.clip(dist, 0, None) / 0.04)
+            folds = 0.6 + 0.4 * np.sin(x * 23 + 3 * np.sin(x * 4 + w * fr) + w * fr)
+            img = img + curtain[..., None] * folds[..., None] * np.array(col) * 0.55
+        ground = np.clip((y - (0.74 + 0.05 * np.sin(x * 3.1 + 1) + 0.025 * np.sin(x * 9))) / 0.01, 0, 1)[..., None]
+        img = img * (1 - ground) + ground * np.array([0.0, 0.01, 0.02])
+        return Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8), 'RGB')
+    write('aurora', frame)
+
+def live_dust():
+    x, y = grid(S); r = np.hypot(x, y + 0.2)
+    bg = rgba(0.03 + 0.10 * np.exp(-r * 1.4), 0.03 + 0.06 * np.exp(-r * 1.6), 0.10 + 0.2 * np.exp(-r * 1.2), np.ones_like(x))
+    xx, yy = grid(40); dd = np.hypot(xx, yy)
+    glow = [rgba(c[0] + 0 * dd, c[1] + 0 * dd, c[2] + 0 * dd, np.exp(-(dd / 0.28) ** 2) + 0.35 * np.exp(-(dd / 0.7) ** 2))
+            for c in ((1, 0.85, 0.6), (0.7, 0.85, 1), (1, 0.6, 0.9))]
+    rng = np.random.default_rng(11)
+    P = [(rng.uniform(0.05, 1.0) ** 0.7 * S * 0.62, rng.uniform(0, 2 * math.pi), int(rng.choice([-1, 1])) * int(rng.integers(1, 3)), rng.uniform(5, 30),
+          glow[int(rng.integers(0, 3))], rng.uniform(0, 6.28)) for _ in range(170)]
+    def frame(t):
+        im = bg.copy(); w = 2 * math.pi * t
+        for rad, a0, laps, s, g, ph in P:
+            a = a0 + w * laps / 3 if laps % 3 == 0 else a0 + w * laps
+            rr = rad * (1 + 0.08 * math.sin(w * 2 + ph))
+            k = 0.55 + 0.45 * math.sin(w * 3 + ph)
+            sz = max(3, int(s * (0.7 + 0.3 * k))); sp = g.resize((sz, sz))
+            px, py = S / 2 + rr * math.cos(a), S * 0.5 + rr * 0.8 * math.sin(a)
+            im.alpha_composite(sp, (int(px - sz / 2), int(py - sz / 2)))
+        return im
+    write('stardust', frame)
+
+if __name__ == '__main__':
+    what = sys.argv[2:] or ['light', 'bubbles', 'live']
+    if 'light' in what: light()
+    if 'bubbles' in what: bubbles()
+    if 'live' in what: live_bubbles(); live_aurora(); live_dust()
+    print('done:', OUT)

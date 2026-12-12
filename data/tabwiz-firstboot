@@ -1,0 +1,7 @@
+#!/bin/sh
+# tabwiz-firstboot: greetd's initial_session (a normal login of the user goya) at every boot until the first-boot
+# setup is finished: TabWizDE in setup mode, with only the setup screen (goya-setup): no home screen, bar or gestures;
+# the setup reopens if it is closed. "Finish" (tabwiz-setup-helper finish) removes this session from greetd.
+[ -e /var/lib/tabwiz/firstboot ] || exit 0
+export GOYA_SETUP=1 GOYA_SECOND_RUN=goya-setup
+exec /usr/local/bin/goya-session wayland /usr/local/bin/goya-desktop

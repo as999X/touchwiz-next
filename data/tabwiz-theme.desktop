@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=TouchWiz Next themes for this desktop
+Exec=/usr/local/bin/tabwiz-apply-theme
+OnlyShowIn=GNOME;Phosh;XFCE;KDE;LXQt;MATE;
+NoDisplay=true
+X-GNOME-Autostart-Phase=Initialization

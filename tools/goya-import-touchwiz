@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""goya-import-touchwiz - copy the artwork and sounds of YOUR OWN Samsung Android 4 APKs into Goya Desktop.
+
+Goya Desktop ships no Samsung files. This tool reads APKs that you pulled from your own device
+(adb pull /system/app/SecLauncher3.apk ...) and copies their pictures and sounds into
+<dest> (default /usr/local/share/goya/touchwiz). Personal use only: do not publish the result.
+
+Only the Python standard library is used (zipfile + struct), so it runs on any Linux PC.
+
+usage: goya-import-touchwiz [--dest DIR] [--media DIR] APK_OR_DIR...
+  --media DIR   optional: Android UI sounds (adb pull /system/media/audio/ui DIR)
+"""
+import os, re, sys, struct, shutil, zipfile, time
+
+KNOWN = [  # (filename pattern, short name)
+    (r'seclauncher2', 'launcher2'), (r'seclauncher', 'launcher'), (r'twframework', 'twframework'), (r'framework-res', 'framework'),
+    (r'systemui', 'systemui'), (r'secsettings\.apk', 'settings'), (r'weatherwidget', 'weatherwidget'),
+    (r'accuweather', 'accuweather'), (r'worldclock', 'worldclock'),
+]
+SKIP_Q = re.compile(r'(^|-)(ldpi|hdpi|xhdpi|xxhdpi|xxxhdpi|tvdpi)\b|-(ko|ar|iw|fa|ldrtl|ur|en|zh|ja|de|fr|es)(-|$)|sw320|sw360|sw479|sw480|-port')
+WALL = re.compile(r'(wallpaper|^tablet_wxga_\d+$|^wallpaper_\d+$|^default_wallpaper$)')
+
+# app icons taken from the APKs: (short name, resource name) -> goya app ids
+APP_ICONS = [   # (APK short name, launcher icon of the P3110 firmware, Goya / Debian app ids that get it)
+    ('framework', 'sym_def_app_icon', ['_default']),
+    ('settings', 'ic_launcher_settings', ['goya-settings', 'xfce-settings-manager']),
+    ('secwallpaperchooser', 'ic_launcher_wallpaper', ['goya-themes'], 'Themes'),
+    ('secbrowser', 'ic_launcher_browser', ['org.goya.browser', 'firefox-esr', 'epiphany', 'org.gnome.Epiphany']),
+    ('seccalendar_tablet', 'ic_launcher_calendar', ['goya-calendar', 'org.gnome.Calendar', 'orage']),
+    ('secgallery2', 'ic_launcher_gallery', ['goya-gallery', 'org.xfce.ristretto', 'ristretto', 'org.gnome.eog', 'eog', 'gpicview', 'org.gnome.Loupe', 'gthumb']),
+    ('sectabletalarmclock', 'title_ic_alarm', ['goya-alarm', 'org.gnome.clocks']),
+    ('sectabletmemo', 'home_icon_memo', ['goya-memo']),
+    ('sectabletmusicplayer', 'icon', ['goya-music', 'org.gnome.Rhythmbox3', 'rhythmbox', 'audacious', 'org.gnome.Lollypop']),
+    ('sectabletmyfiles', 'ic_launcher_myfiles', ['goya-myfiles', 'thunar', 'org.xfce.thunar', 'org.gnome.Nautilus', 'pcmanfm']),
+    ('sectabletvideoplayer', 'video', ['goya-video', 'mpv', 'vlc', 'org.gnome.Totem', 'totem', 'parole', 'org.xfce.Parole']),
+    ('worldclock', 'icon', ['goya-worldclock']),
+    ('seccalculator2', 'icon', ['goya-calculator', 'galculator', 'org.gnome.Calculator', 'qalculate-gtk']),
+    ('samsungcamera', 'tw30_icon_camera', ['goya-camera', 'org.gnome.Snapshot', 'cheese', 'org.gnome.Cheese']),
+    ('photoretouching_espresso', 'icon', ['goya-photoeditor']),
+    ('samsungapps_tablet', 'samsung_apps', ['goya-store', 'goya-samsungapps']),
+    ('gamehub_2.0_ics_note', 'icon_gamehub', ['goya-gamehub', 'retroarch', 'com.libretro.RetroArch']),
+    ('mh_10_ics_tablet', 'home_ic_music_hub', ['goya-musichub']),
+    ('readershub_tablet', 'icon', ['goya-readershub']),
+    ('videohub', 'icon', ['goya-videohub']),
+    ('youtube', 'ic_launcher_youtube', ['goya-youtube']),
+    ('allshareservice', 'icon', ['goya-allshare']),
+    ('accuweather', 'accuweather_trayicon_72x72', ['goya-weather']),
+    # LibreOffice dressed as Polaris Office (tools/tabwiz-polaris-office): the launcher is "Polaris Office", the three
+    # programs keep their names and get the Polaris document pictures
+    ('polarisofficetablet', 'icon_launcher_nomal', ['libreoffice-startcenter']),
+    ('polarisofficetablet', 'ico_file_docx', ['libreoffice-writer'], None),
+    ('polarisofficetablet', 'ico_file_xlsx', ['libreoffice-calc'], None),
+    ('polarisofficetablet', 'ico_file_pptx', ['libreoffice-impress'], None),
+]
+# Android UI sound file name (regex, lower case) -> goya event
+MEDIA_MAP = [
+    (r'^(tw_)?unlock', 'unlock'), (r'^(tw_)?lock', 'lock'), (r'camera_click|shutter', 'screenshot'),
+    (r'^(tw_)?touch|keypress_?standard|effect_tick', 'touch'), (r'volume', 'volume'),
+    (r'charg', 'charger'), (r'low_?battery', 'lowbattery'), (r'^(tw_)?notification|whistle|^s_whistle', 'notify'),
+]
+
+def short_name(path):
+    b = os.path.basename(path).lower()
+    for pat, n in KNOWN:
+        if re.search(pat, b):
+            return n
+    return re.sub(r'\.apk$', '', re.sub(r'^[0-9a-f]{8}-', '', b))
+
+def ninepatch(data):
+    """stretch region + padding from the compiled 9-patch chunk (npTc) of an APK png"""
+    p = 8
+    while p + 8 <= len(data):
+        ln, = struct.unpack('>I', data[p:p + 4]); t = data[p + 4:p + 8]; body = data[p + 8:p + 8 + ln]
+        if t == b'npTc' and len(body) >= 32:
+            nx, ny = body[1], body[2]
+            pl, pr, pt, pb = struct.unpack('>4i', body[12:28])
+            xd = struct.unpack('>%di' % nx, body[32:32 + 4 * nx]) if nx else (0, 0)
+            yd = struct.unpack('>%di' % ny, body[32 + 4 * nx:32 + 4 * nx + 4 * ny]) if ny else (0, 0)
+            return '%d %d %d %d %d %d %d %d\n' % (xd[0], xd[-1], yd[0], yd[-1], pl, pt, pr, pb)
+        if t == b'IEND':
+            break
+        p += 12 + ln
+    return None
+
+PREFIX = ''
+def set_prefix(p):
+    global PREFIX; PREFIX = p
+def import_apk(path, dest):
+    name = PREFIX + short_name(path)
+    if name == PREFIX + 'secsettingsprovider': pass
+    z = zipfile.ZipFile(path)
+    best = {}
+    for info in z.infolist():
+        m = re.match(r'res/(drawable|mipmap)([^/]*)/([^/]+?)(\.9)?\.(png|jpg)$', info.filename)
+        if not m:
+            continue
+        q = m.group(2)
+        if SKIP_Q.search(q):
+            continue
+        land = 'land' in q
+        key = ('land/' if land else '') + m.group(3)
+        pri = (8 if re.search(r'sw59\d|sw600', q) else 4 if re.search(r'sw7\d\d|sw800|large', q) else 0) + (2 if 'mdpi' in q else 1 if 'nodpi' in q else 0) + (1 if 'w1024' in q else 0)
+        if key not in best or best[key][0] < pri:
+            best[key] = (pri, info.filename, m.group(4) is not None, m.group(5))
+    # alpha5: Android on the tablet picks by screen size (sw600dp) BEFORE orientation: a phone landscape copy
+    # (land-mdpi) never beats a tablet copy (sw600dp-mdpi), e.g. the setup wizard's Samsung GALAXY logo
+    for key in [k for k in best if k.startswith('land/')]:
+        base = key[5:]
+        if base in best and (best[base][0] // 4) > (best[key][0] // 4):
+            del best[key]
+    # 0.14: every wallpaper of the firmware: all densities and screen sizes, JPEG and PNG, the biggest copy of each
+    walls = {}
+    for info in z.infolist():
+        m = re.match(r'res/(drawable|mipmap)([^/]*)/([^/]+?)\.(png|jpg)$', info.filename)
+        if not m or info.file_size < 60000:
+            continue
+        base = m.group(3)
+        if not WALL.search(base) or base.endswith('_small') or base.endswith('_thumb') or 'preview' in base:
+            continue
+        if base not in walls or walls[base].file_size < info.file_size:
+            walls[base] = info
+    for base, info in walls.items():
+        ext = info.filename.rsplit('.', 1)[1]
+        os.makedirs(os.path.join(dest, 'wallpapers'), exist_ok=True)
+        with open(os.path.join(dest, 'wallpapers', '%s_%s.%s' % (name, base, ext)), 'wb') as f:
+            f.write(z.read(info))
+    n = 0
+    for key, (_, fn, nine, ext) in best.items():
+        out = os.path.join(dest, name, key + '.' + ext)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        data = z.read(fn)
+        with open(out, 'wb') as f:
+            f.write(data)
+        base = key.split('/')[-1]
+        if nine:
+            np = ninepatch(data)
+            if np:
+                with open(os.path.join(dest, name, key + '.9'), 'w') as f:
+                    f.write(np)
+        n += 1
+    snd = 0
+    for info in z.infolist():
+        m = re.match(r'res/raw/([^/]+)\.(ogg|wav|mp3)$', info.filename)
+        if m:
+            os.makedirs(os.path.join(dest, 'sounds'), exist_ok=True)
+            with open(os.path.join(dest, 'sounds', '%s_%s.%s' % (name, m.group(1), m.group(2))), 'wb') as f:
+                f.write(z.read(info.filename))
+            snd += 1
+    for f in z.namelist():   # fonts (SystemUI clock fonts)
+        if f.startswith('assets/fonts/') and f.endswith('.ttf'):
+            os.makedirs(os.path.join(dest, 'fonts'), exist_ok=True)
+            with open(os.path.join(dest, 'fonts', os.path.basename(f)), 'wb') as o:
+                o.write(z.read(f))
+    print('  %-14s %4d images, %d sounds  (%s)' % (name, n, snd, os.path.basename(path)))
+    return name
+
+def link_sound(dest, src_name, event):
+    s = os.path.join(dest, 'sounds', src_name)
+    if os.path.exists(s):
+        shutil.copyfile(s, os.path.join(dest, 'sounds', event + '.ogg'))
+
+def hicolor_links(dest):
+    """Other desktops (Phosh, XFCE) find the icons of our apps by name (Icon=goya-music) in the hicolor theme:
+    link the imported icons into <share>/icons/hicolor next to <share>/goya/touchwiz."""
+    import struct
+    ai = os.path.join(dest, 'app-icons'); share = os.path.dirname(os.path.dirname(os.path.abspath(dest)))
+    hc = os.path.join(share, 'icons', 'hicolor')
+    for f in sorted(os.listdir(ai)):
+        if not f.endswith('.png'): continue
+        n = f[:-4]
+        if n.startswith('org.goya.'): n = 'goya-' + n[9:]
+        if not n.startswith('goya-'): continue
+        try:
+            with open(os.path.join(ai, f), 'rb') as fh: w = struct.unpack('>I', fh.read(24)[16:20])[0]
+        except Exception: continue
+        sz = min((16, 22, 24, 32, 48, 64, 72, 96, 128, 256), key=lambda s: abs(s - w))
+        d = os.path.join(hc, '%dx%d' % (sz, sz), 'apps'); os.makedirs(d, exist_ok=True)
+        l = os.path.join(d, n + '.png')
+        if os.path.lexists(l): os.remove(l)
+        os.symlink(os.path.relpath(os.path.join(ai, f), d), l)
+    if not os.path.exists(os.path.join(hc, 'index.theme')) and os.path.exists('/usr/share/icons/hicolor/index.theme'):
+        os.makedirs(hc, exist_ok=True); shutil.copyfile('/usr/share/icons/hicolor/index.theme', os.path.join(hc, 'index.theme'))
+    os.system('gtk-update-icon-cache -q -f -t "%s" 2>/dev/null' % hc)
+
+def make_live(dest, frames=96, fps=16, S=768):
+    """The Android 4 live wallpapers Phase Beam and Noise Field, made from YOUR firmware's own pictures (their
+    beams and dots) as looping pictures for the lock screen (goya-livewall plays them). Pillow only."""
+    import math, random
+    try:
+        from PIL import Image
+    except ImportError:
+        print('live wallpapers: no Pillow (python3-pillow), skipped'); return
+    def grad(corners):   # a 2 x 2 picture of the corner colours, smoothly enlarged
+        g = Image.new('RGB', (2, 2)); g.putdata(corners); return g.resize((S, S), Image.BILINEAR)
+    def save(name, fn):
+        d = os.path.join(dest, 'live', name); os.makedirs(d, exist_ok=True)
+        for f in os.listdir(d): os.remove(os.path.join(d, f))
+        for k in range(frames): fn(k / frames).convert('RGB').save(os.path.join(d, '%04d.jpg' % k), quality=80)
+        open(os.path.join(d, 'fps'), 'w').write('%d\n' % fps)
+    from PIL import ImageChops
+    def faded(im, a):   # Android drew these pictures adding light (black = nothing): RGB times a
+        return im.convert('RGB').point(lambda v: int(v * a))
+    def add(im, sp, x, y):   # additive, clipped to the picture
+        x0, y0 = max(0, x), max(0, y); x1, y1 = min(im.width, x + sp.width), min(im.height, y + sp.height)
+        if x1 <= x0 or y1 <= y0: return
+        box = (x0, y0, x1, y1)
+        im.paste(ImageChops.add(im.crop(box), sp.crop((x0 - x, y0 - y, x1 - x, y1 - y))), box)
+    pb = os.path.join(dest, 'ics-phasebeam')
+    if os.path.exists(os.path.join(pb, 'beam.png')) and os.path.exists(os.path.join(pb, 'dot.png')):
+        beam = Image.open(os.path.join(pb, 'beam.png')).convert('RGBA'); dot = Image.open(os.path.join(pb, 'dot.png')).convert('RGBA')
+        bg = grad([(22, 150, 232), (12, 22, 82), (126, 44, 196), (22, 6, 52)])
+        r = random.Random(5)
+        dots = [(r.uniform(0, S), r.uniform(0, S), int(r.uniform(70, 260)), r.uniform(0.25, 0.6), r.uniform(10, 40), r.choice([1, 2]), r.uniform(0, 6.3)) for _ in range(20)]
+        beams = [(r.uniform(-S * 0.2, S * 1.2), r.uniform(0, 1), int(r.uniform(60, 150)), r.uniform(0.4, 0.9), r.choice([1, 2])) for _ in range(16)]
+        dsp = {}
+        def pf(t):
+            im = bg.copy()
+            for x, y, sz, a, rad, laps, ph in dots:
+                key = (sz, round(a, 2)); sp = dsp.get(key) or dsp.setdefault(key, faded(dot.resize((sz, sz), Image.LANCZOS), a))
+                w = 2 * math.pi * t * laps + ph
+                add(im, sp, int(x + rad * math.cos(w) - sz / 2), int(y + rad * math.sin(w) - sz / 2))
+            for x, y0, sz, a, laps in beams:   # the beams fly up and to the right, along their own slant
+                key = ('b', sz, round(a, 2)); sp = dsp.get(key) or dsp.setdefault(key, faded(beam.resize((sz, sz), Image.LANCZOS), a))
+                y = ((y0 - t * laps) % 1.0) * (S + 2 * sz) - sz
+                add(im, sp, int(x + (S - y) * 0.33 - S * 0.2), int(y))
+            return im
+        save('phasebeam', pf); print('live wallpaper: Phase Beam (from your firmware)')
+    nf = os.path.join(dest, 'ics-noisefield')
+    if os.path.exists(os.path.join(nf, 'dot.png')):
+        dot = Image.open(os.path.join(nf, 'dot.png')).convert('RGBA')
+        bg = grad([(4, 40, 52), (2, 18, 30), (6, 52, 62), (2, 12, 20)])
+        if os.path.exists(os.path.join(nf, 'bg.png')):
+            v = Image.open(os.path.join(nf, 'bg.png')).convert('RGB').resize((S, S), Image.BILINEAR); bg = ImageChops.add(bg, faded(v, 0.8))
+        r = random.Random(9)
+        P = [(r.uniform(0, S), r.uniform(0, S), int(r.uniform(5, 34) ** 1.0), r.uniform(6, 30), r.choice([1, 2]), r.uniform(0, 6.3), r.uniform(0.35, 1)) for _ in range(140)]
+        cache = {}
+        def nfr(t):
+            im = bg.copy()
+            for x, y, sz, rad, laps, ph, a0 in sorted(P, key=lambda p: p[2]):
+                w = 2 * math.pi * t * laps + ph
+                a = a0 * (0.6 + 0.4 * math.sin(w * 2))
+                key = (sz, round(a, 1)); sp = cache.get(key) or cache.setdefault(key, faded(dot.resize((sz, sz), Image.LANCZOS), a))
+                add(im, sp, int(x + rad * math.cos(w) - sz / 2), int(y + rad * 0.6 * math.sin(w) - sz / 2))
+            return im
+        save('noisefield', nfr); print('live wallpaper: Noise Field (from your firmware)')
+
+def main():
+    args = sys.argv[1:]
+    dest = '/usr/local/share/goya/touchwiz'
+    media = None
+    paths = []
+    while args:
+        a = args.pop(0)
+        if a == '--dest': dest = args.pop(0)
+        elif a == '--media': media = args.pop(0)
+        elif a == '--prefix': set_prefix(args.pop(0))
+        elif a in ('-h', '--help'): print(__doc__); return 0
+        else: paths.append(a)
+    # the unified folder ~/Downloads/goya-android/p3110 = the Galaxy Tab 2 7.0 (GT-P3110, Android 4.0.4) firmware
+    # pieces made by goya-pull-p3110-fw.sh (app/, framework/, fonts/, media/). ONLY this firmware is used; older
+    # sets (apks/ from the Tab 3, p7500/ from the Tab 10.1) are ignored.
+    jobs = []; fontdirs = []
+    for p in list(paths):
+        root = os.path.join(p, 'p3110') if os.path.isdir(os.path.join(p, 'p3110')) else p
+        if os.path.isdir(os.path.join(root, 'app')) and os.path.isdir(os.path.join(root, 'framework')):
+            paths.remove(p)
+            for sub in ('app', 'framework'): jobs.append(('ics-', os.path.join(root, sub)))
+            if not media and os.path.isdir(os.path.join(root, 'media/audio/ui')): media = os.path.join(root, 'media/audio/ui')
+            if os.path.isdir(os.path.join(root, 'fonts')): fontdirs.append(os.path.join(root, 'fonts'))
+        elif os.path.isdir(os.path.join(p, 'apks')) or os.path.isdir(os.path.join(p, 'p7500')):
+            paths.remove(p); print('  %s has no p3110/ folder: run goya-pull-p3110-fw.sh first' % p)
+    for pre, d in jobs:
+        for f in sorted(os.listdir(d)):
+            if f.lower().endswith('.apk'): paths.append((pre, os.path.join(d, f)))
+    apks = []
+    for p in paths:
+        if isinstance(p, tuple): apks.append(p); continue
+        if os.path.isdir(p):
+            apks += [(PREFIX, os.path.join(p, f)) for f in sorted(os.listdir(p)) if f.lower().endswith('.apk')]
+        elif p.lower().endswith('.apk'):
+            apks.append((PREFIX, p))
+    if not apks:
+        print(__doc__); print('no APK files given'); return 1
+    os.makedirs(dest, exist_ok=True)
+    print('importing into', dest)
+    names = []
+    for pre, a in apks:
+        set_prefix(pre); names.append(import_apk(a, dest))
+    set_prefix('')
+    for fd in fontdirs:    # the firmware's /system/fonts (Roboto of 4.0.4, the lock-screen AndroidClock, Clockopia...)
+        os.makedirs(os.path.join(dest, 'fonts'), exist_ok=True)
+        for f in os.listdir(fd):
+            if f.lower().endswith(('.ttf', '.otf')) and re.search(r'(?i)roboto|clock|droid|samsung|naskh', f):
+                shutil.copyfile(os.path.join(fd, f), os.path.join(dest, 'fonts', 'system_' + f))
+    # sounds that ship inside the APKs
+    link_sound(dest, 'ics-framework_unlock.ogg', 'unlock_circle')
+    if media and os.path.isdir(media):
+        os.makedirs(os.path.join(dest, 'sounds'), exist_ok=True)
+        got = []
+        for f in sorted(os.listdir(media)):
+            if not f.lower().endswith(('.ogg', '.wav')):
+                continue
+            shutil.copyfile(os.path.join(media, f), os.path.join(dest, 'sounds', 'media_' + f))
+            b = f.lower()
+            for pat, ev in MEDIA_MAP:
+                if re.search(pat, b) and ev not in got:
+                    shutil.copyfile(os.path.join(media, f), os.path.join(dest, 'sounds', ev + '.ogg'))
+                    got.append(ev)
+                    break
+        print('  media sounds  ', ', '.join(got) or 'none matched')
+    # Galaxy Tab 2 choices (system/media/audio/ui of the P3110)
+    for src, ev in (('TW_Touch', 'touch'), ('Unlock', 'unlock'), ('Unlock', 'unlock_circle'), ('Lock', 'lock'), ('TW_Volume_control', 'volume'),
+                    ('LowBattery', 'lowbattery'), ('Charger_Connection', 'charger'), ('camera_click', 'screenshot'), ('KeypressStandard', 'key'),
+                    ('KeypressDelete', 'key_delete'), ('KeypressReturn', 'key_return'), ('KeypressSpacebar', 'key_space'), ('TW_Error', 'error'),
+                    ('Sent_chat', 'chat_sent'), ('New_chat', 'chat_new'), ('PowerOn', 'poweron'), ('PowerOff', 'poweroff'), ('TW_Silent_mode_off', 'silent_off')):
+        link_sound(dest, 'media_%s.ogg' % src, ev)
+    # alarm and notification tones of the firmware (Alarm, S Planner, Email)
+    if media:
+        for kind in ('alarms', 'notifications', 'ringtones'):
+            d = os.path.join(os.path.dirname(media), kind)
+            if os.path.isdir(d):
+                os.makedirs(os.path.join(dest, 'sounds', kind), exist_ok=True)
+                for f in os.listdir(d):
+                    if f.lower().endswith('.ogg'): shutil.copyfile(os.path.join(d, f), os.path.join(dest, 'sounds', kind, f))
+        # the first-boot setup's music (Samsung's "Over the horizon")
+        oh = os.path.join(dest, 'sounds', 'ringtones', 'S_Over_the_horizon.ogg')
+        if os.path.isfile(oh): shutil.copyfile(oh, os.path.join(dest, 'sounds', 'setup_music.ogg'))
+    # app icons
+    os.makedirs(os.path.join(dest, 'app-icons'), exist_ok=True)
+    LABELS = {'framework': '', 'settings': 'Settings', 'secbrowser': 'Internet', 'seccalendar_tablet': 'S Planner', 'seccontacts': 'Contacts', 'secdownloadproviderui': 'Downloads', 'secemail_tablet': 'Email', 'secgallery2': 'Gallery', 'sectabletalarmclock': 'Alarm', 'sectabletmemo': 'Memo', 'sectabletmusicplayer': 'Music Player', 'sectabletmyfiles': 'My Files', 'sectabletvideoplayer': 'Video player', 'worldclock': 'World clock', 'seccalculator2': 'Calculator', 'samsungcamera': 'Camera', 'photoretouching_espresso': 'Photo editor', 'polarisofficetablet': 'Polaris Office', 'samsungapps_tablet': 'Samsung Apps', 'phonesky': 'Play Store', 'chaton_tablet_7': 'ChatON', 'talk': 'Talk', 'gamehub_2.0_ics_note': 'Game Hub', 'mh_10_ics_tablet': 'Music Hub', 'readershub_tablet': 'Readers Hub', 'videohub': 'Video Hub', 'youtube': 'YouTube', 'allshareservice': 'AllShare Play', 'googlequicksearchbox': 'Search', 'gms_maps': 'Maps', 'gmail': 'Gmail', 'dropbox': 'Dropbox', 'ssuggest': 'S Suggest', 'accuweather': ''}
+    with open(os.path.join(dest, 'app-icons', 'slots.txt'), 'w') as sl:   # "Samsung name|goya id;debian id;..."
+        for row in APP_ICONS:
+            apk, res, ids = row[:3]; label = row[3] if len(row) > 3 else LABELS.get(apk)
+            if label and os.path.exists(os.path.join(dest, 'ics-' + apk, res + '.png')):
+                sl.write('%s|%s\n' % (label, ';'.join(ids)))
+    for apk, res, ids, *_ in APP_ICONS:
+        src = os.path.join(dest, 'ics-' + apk, res + '.png')
+        if os.path.exists(src):
+            for i in ids:
+                shutil.copyfile(src, os.path.join(dest, 'app-icons', i + '.png'))
+    hicolor_links(dest)
+    make_live(dest)
+    # wallpapers
+    for src, dst in (('ics-framework/default_wallpaper.png', 'wallpaper.png'), ('ics-framework/keyguard_default_wallpaper.jpg', 'lock-wallpaper.jpg')):
+        if os.path.exists(os.path.join(dest, src)):
+            shutil.copyfile(os.path.join(dest, src), os.path.join(dest, dst))
+    with open(os.path.join(dest, 'IMPORTED'), 'w') as f:
+        f.write('imported %s from: %s\npersonal use only - do not redistribute\n' % (time.strftime('%Y-%m-%d %H:%M'), ' '.join(os.path.basename(a[1]) for a in apks)))
+    os.system('chmod -R a+rX "%s" 2>/dev/null' % dest)
+    print('done:', ', '.join(names))
+    return 0
+
+if __name__ == '__main__':
+    sys.exit(main())

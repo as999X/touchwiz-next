@@ -1,0 +1,17 @@
+#!/bin/sh
+# tabwiz-apply-theme [tabwiz]: the look chosen in the Themes app is for the other desktops (Phosh, XFCE); in TabWizDE
+# the programs keep their own look. Started by tabwiz-session ("tabwiz") and by /etc/xdg/autostart/tabwiz-theme.desktop.
+C="$HOME/.config/goya/desktop.conf"
+get() { sed -n "s/^$1=//p" "$C" 2>/dev/null | tail -n 1; }
+set_gtk() { gsettings set org.gnome.desktop.interface gtk-theme "$1" 2>/dev/null; xfconf-query -c xsettings -p /Net/ThemeName -s "$1" 2>/dev/null; }
+set_icons() { gsettings set org.gnome.desktop.interface icon-theme "$1" 2>/dev/null; xfconf-query -c xsettings -p /Net/IconThemeName -s "$1" 2>/dev/null; }
+if [ "$1" = tabwiz ]; then
+	gsettings reset org.gnome.desktop.interface gtk-theme 2>/dev/null; gsettings reset org.gnome.desktop.interface icon-theme 2>/dev/null
+	exit 0
+fi
+# the Themes app's own choice wins; otherwise Settings > TouchWiz look > "Look on other desktops" (other_look)
+G=$(get other_gtk_theme); I=$(get other_icon_theme); L=$(get other_look)
+case "$L" in gnome-dark) DG=Adwaita-dark; CS=prefer-dark; DI=Adwaita ;; windows7) DG=Adwaita; CS=default; DI=Windows-7 ;; *) DG=Adwaita; CS=default; DI=Adwaita ;; esac
+set_gtk "${G:-$DG}"; set_icons "${I:-$DI}"
+gsettings set org.gnome.desktop.interface color-scheme "$CS" 2>/dev/null
+exit 0

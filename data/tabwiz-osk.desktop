@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TouchWiz Next on-screen keyboard for Phosh
+Comment=Phosh asks for the keyboard on D-Bus (sm.puri.OSK0) but nothing started it
+Exec=sh -c 'pgrep -x phoc >/dev/null && ! pgrep -x squeekboard >/dev/null && exec squeekboard'
+OnlyShowIn=Phosh;GNOME;
+NoDisplay=true
+X-GNOME-Autostart-Phase=Applications

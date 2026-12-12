@@ -1,0 +1,25 @@
+#!/bin/sh
+# Dresses squeekboard (osk=squeekboard only) as the Samsung keyboard of the tablet: its rows
+# (~/.local/share/squeekboard/keyboards/us.yaml), its key pictures (squeekboard reads ~/.config/gtk-3.0/gtk.css)
+# and key icons. Only the user's imported firmware pictures are used. Run at session start (shell: no Python).
+grep -q '^osk=squeekboard' "$HOME/.config/goya/desktop.conf" 2>/dev/null || exit 0
+I() { for b in "$HOME/.local/share/goya/touchwiz" /usr/local/share/goya/touchwiz; do
+	[ -f "$b/ics-samsungime/$1.png" ] && { echo "$b/ics-samsungime/$1.png"; return; }; done; }
+[ -n "$(I sip_key_bg_normal)" ] || exit 0
+d="$HOME/.local/share/squeekboard/keyboards"; mkdir -p "$d"
+[ -f /usr/local/share/goya/samsung-keyboard/us.yaml ] && cp /usr/local/share/goya/samsung-keyboard/us.yaml "$d/us.yaml"
+icd="$HOME/.local/share/icons/hicolor/48x48/apps"; mkdir -p "$icd"
+for p in goya-key-shift:qwerty_key_icon_shift_non goya-key-backspace:qwerty_key_icon_backspace goya-key-settings:qwerty_key_icon_settings goya-key-space:qwerty_key_icon_space; do
+	f=$(I "${p#*:}"); [ -n "$f" ] && cp "$f" "$icd/${p%%:*}.png"
+done
+bg() { f=$(I "$2"); [ -n "$f" ] && printf '%s { background-image: url("file://%s"); background-size: 100%% 100%%; background-color: transparent; box-shadow: none; border: none; %s }\n' "$1" "$f" "$3"; }
+css=$( echo '/* goya samsung keyboard begin */'
+	f=$(I qwerty_keypad_bg); [ -n "$f" ] && printf 'sq_view { background-image: url("file://%s"); background-size: 100%% 100%%; box-shadow: none; }\n' "$f"
+	bg sq_button sip_key_bg_normal 'color: #222222; font-size: 20px;'
+	bg sq_button.number sip_key_bg_number 'color: #444444; font-size: 15px;'
+	for c in del enter shift sym pref; do bg "sq_button.$c" sip_key_bg_option 'color: #333333; font-size: 14px;'; done
+	bg 'sq_button:active' sip_key_bg_pressed 'color: #ffffff;'
+	echo '/* goya samsung keyboard end */' )
+g="$HOME/.config/gtk-3.0"; mkdir -p "$g"; p="$g/gtk.css"; touch "$p"
+sed '/\/\* goya samsung keyboard begin \*\//,/\/\* goya samsung keyboard end \*\//d' "$p" > "$p.tmp"
+printf '%s\n' "$css" >> "$p.tmp" && mv "$p.tmp" "$p"

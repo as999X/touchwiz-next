@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Gallery
+Comment=Pictures and videos
+Exec=goya-gallery %f
+Icon=goya-gallery
+Categories=Graphics;Viewer;
+MimeType=image/jpeg;image/png;image/gif;image/bmp;image/webp;
+StartupWMClass=goya-gallery

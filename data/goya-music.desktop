@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Music Player
+Comment=Play your music
+Exec=goya-music %f
+Icon=goya-music
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/flac;audio/x-flac;audio/mp4;audio/aac;audio/x-wav;audio/x-ms-wma;

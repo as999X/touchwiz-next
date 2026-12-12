@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Name[ar]=الإعدادات
+Comment=Goya Desktop settings
+Exec=goya-settings
+Icon=goya-settings
+Categories=Settings;
+

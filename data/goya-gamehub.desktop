@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Game Hub
+Comment=Play your games (RetroArch)
+Exec=goya-gamehub
+Icon=goya-gamehub
+StartupWMClass=org.goya.gamehub
+Categories=Game;

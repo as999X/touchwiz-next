@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Suspend
+Comment=TabWizDE: Suspend (also when Phosh's own menu does not offer it)
+Icon=system-suspend
+Exec=sh -c 'systemctl suspend'
+Terminal=false
+OnlyShowIn=Phosh;GNOME;
+Categories=System;

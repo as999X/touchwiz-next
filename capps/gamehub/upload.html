@@ -1,0 +1,123 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Game Hub</title>
+<style>
+@font-face{font-family:Roboto;src:url(/font/r.ttf)}
+@font-face{font-family:Roboto;font-weight:bold;src:url(/font/b.ttf)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:Roboto,"Droid Sans",sans-serif;color:#fff;background:#0b0f14 url(/pic/bg_installed.png) center top/cover fixed;-webkit-user-select:none;user-select:none}
+.ab{height:56px;display:flex;align-items:center;padding:0 12px;background:linear-gradient(#2b2f33,#17191b);border-bottom:2px solid #33b5e5;position:sticky;top:0;z-index:2}
+.ab img{width:40px;height:40px;margin-right:12px}
+.ab .t{font-size:20px}
+.ab .tabs{margin-left:auto;display:flex;height:100%}
+.ab .tab{padding:0 26px;display:flex;align-items:center;font-size:15px;color:#cfd8e0;cursor:pointer;border-bottom:4px solid transparent}
+.ab .tab.on{color:#fff;border-bottom-color:#33b5e5;background:rgba(51,181,229,.12)}
+main{max-width:860px;margin:0 auto;padding:22px 16px 60px}
+.card{background:rgba(20,24,28,.88);border:1px solid #2c3238;border-radius:2px;margin-bottom:16px}
+.drop{padding:38px 20px;text-align:center;border:2px dashed #3d4750;margin:16px;border-radius:2px;cursor:pointer;transition:.15s}
+.drop.over{border-color:#33b5e5;background:rgba(51,181,229,.10)}
+.drop .big{font-size:22px;margin:10px 0 6px}
+.drop .small{color:#9aa7b3;font-size:14px}
+.drop svg{opacity:.85}
+.row1{display:flex;align-items:center;gap:12px;padding:0 16px 16px;flex-wrap:wrap;color:#c8d2dc;font-size:14px}
+select{font:inherit;font-size:15px;color:#fff;background:#23292f;border:1px solid #3d4750;border-bottom:2px solid #33b5e5;padding:6px 8px;border-radius:0}
+.hd{padding:12px 16px 8px;color:#33b5e5;font-size:14px;font-weight:bold;text-transform:uppercase;border-bottom:2px solid #33b5e5;letter-spacing:.3px}
+.total{padding:14px 16px 16px}
+.total .l{display:flex;justify-content:space-between;font-size:16px;margin-bottom:8px;gap:12px}
+.total .l .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar{height:6px;background:#2c3238;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#33b5e5;transition:width .15s}
+.f{display:flex;align-items:center;gap:12px;padding:10px 16px;border-top:1px solid #262c32}
+.f .ic{width:44px;height:44px;flex:none;border-radius:2px;background:#2b3238;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:bold;color:#f2b13a}
+.f .m{flex:1;min-width:0}
+.f .nm{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f .st{font-size:13px;color:#9aa7b3;margin-top:2px}
+.f .bar{margin-top:6px;height:4px}
+.f.done .st{color:#8fd46f}
+.f.err .st{color:#ff7a6a}
+.f select{font-size:13px;padding:3px 4px}
+.empty{padding:16px;color:#9aa7b3;font-size:14px}
+.games .con{padding:10px 16px 4px;color:#f2b13a;font-size:13px;font-weight:bold}
+.games .g{display:flex;justify-content:space-between;padding:8px 16px;border-top:1px solid #262c32;font-size:15px}
+.games .g span:last-child{color:#9aa7b3;font-size:13px}
+.hide{display:none}
+.foot{color:#6f7c88;font-size:12px;text-align:center;margin-top:20px}
+</style></head><body>
+<div class="ab"><img src="/pic/icon_gamehub_logo.png" alt=""><span class="t">Game Hub</span>
+<div class="tabs"><div class="tab on" id="t0">Send games</div><div class="tab" id="t1">On the tablet</div></div></div>
+<main>
+<div id="p0">
+ <div class="card">
+  <div class="drop" id="drop">
+   <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#33b5e5" stroke-width="1.5"><path d="M12 16V4m0 0l-5 5m5-5l5 5M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg>
+   <div class="big">Drop game files here</div>
+   <div class="small">or click to choose them. They are sent to the tablet right away.</div>
+   <input type="file" id="pick" multiple class="hide">
+  </div>
+  <div class="row1">Console for .zip and .bin files: <select id="def"></select></div>
+ </div>
+ <div class="card hide" id="prog">
+  <div class="hd">Sending</div>
+  <div class="total"><div class="l"><span class="n" id="tn"></span><span id="tb"></span></div><div class="bar"><i id="tbar"></i></div></div>
+  <div id="list"></div>
+ </div>
+</div>
+<div id="p1" class="hide"><div class="card games" id="games"><div class="empty">Loading...</div></div></div>
+<div class="foot">TabWizDE Game Hub &middot; the files go to the Games folder on the tablet</div>
+</main>
+<script>
+var C=[],Q=[],busy=false,done=0;
+function $(i){return document.getElementById(i)}
+function mb(b){return b<1048576?(b/1024).toFixed(0)+' KB':(b/1048576).toFixed(b<10485760?1:0)+' MB'}
+function ext(n){var i=n.lastIndexOf('.');return i<0?'':n.slice(i+1).toLowerCase()}
+function detect(n){var e=ext(n),hit=-1,c=0;C.forEach(function(s,i){if(s.exts.split(' ').indexOf(e)>=0&&e!='zip'&&e!='bin'){if(hit<0)hit=i;c++}});
+ if(c==1)return hit; if(e=='zip'||e=='bin'||c>1){var d=+$('def').value;return d>=0?d:-1} return -2}
+function opts(sel){var h='<option value="-1">Choose the console</option>';C.forEach(function(s,i){h+='<option value="'+i+'"'+(i==sel?' selected':'')+'>'+s.name+'</option>'});return h}
+function add(files){
+ for(var i=0;i<files.length;i++){var f=files[i],s=detect(f.name);
+  var it={f:f,sys:s,st:s==-2?'err':s<0?'wait':'queued',sent:0};Q.push(it);
+  var el=document.createElement('div');el.className='f';it.el=el;$('list').appendChild(el);draw(it)}
+ $('prog').classList.remove('hide');total();pump()}
+function draw(it){
+ var SH={MegaDrive:'MD',MasterSystem:'SMS',GameGear:'GG',PCEngine:'PCE',Atari2600:'2600'},tag=it.sys>=0?(SH[C[it.sys].dir]||C[it.sys].dir):'?',st='',e=it.el;
+ if(it.st=='wait')st='Which console is it for? <select>'+opts(-1)+'</select>';
+ else if(it.st=='err')st=it.msg||'This file is not a game Game Hub can play';
+ else if(it.st=='queued')st='Waiting &middot; '+mb(it.f.size);
+ else if(it.st=='sending')st=mb(it.sent)+' / '+mb(it.f.size);
+ else if(it.st=='done')st='Saved on the tablet &middot; '+mb(it.f.size);
+ e.className='f'+(it.st=='done'?' done':it.st=='err'?' err':'');
+ e.innerHTML='<div class="ic">'+tag+'</div><div class="m"><div class="nm"></div><div class="st">'+st+'</div>'+(it.st=='sending'?'<div class="bar"><i style="width:'+(100*it.sent/Math.max(1,it.f.size))+'%"></i></div>':'')+'</div>';
+ e.querySelector('.nm').textContent=it.f.name;
+ var s=e.querySelector('select');if(s)s.onchange=function(){if(+s.value>=0){it.sys=+s.value;it.st='queued';draw(it);total();pump()}}}
+function total(){
+ var act=Q.filter(function(q){return q.st!='err'}),n=act.length,bytes=0,sent=0,k=0,cur=null;
+ act.forEach(function(q,i){bytes+=q.f.size;sent+=q.st=='done'?q.f.size:q.sent;if(q.st=='sending'){cur=q;k=i+1}});
+ var d=act.filter(function(q){return q.st=='done'}).length;
+ if(cur)$('tn').textContent=k+'/'+n+'  '+cur.f.name.replace(/\.[^.]*$/,'')+'...';
+ else $('tn').textContent=d==n?(n?'Done: '+n+' game'+(n==1?'':'s')+' sent':''):d+'/'+n+' sent';
+ $('tb').textContent=mb(sent)+' / '+mb(bytes);
+ $('tbar').style.width=(bytes?100*sent/bytes:0)+'%'}
+function pump(){
+ if(busy)return;var it=null;for(var i=0;i<Q.length;i++)if(Q[i].st=='queued'){it=Q[i];break}
+ if(!it)return;busy=true;it.st='sending';draw(it);
+ var act=Q.filter(function(q){return q.st!='err'}),idx=act.indexOf(it)+1;
+ var x=new XMLHttpRequest();
+ x.open('POST','/up?sys='+it.sys+'&i='+idx+'&n='+act.length+'&name='+encodeURIComponent(it.f.name));
+ x.upload.onprogress=function(e){it.sent=e.loaded;draw(it);total()};
+ x.onload=function(){busy=false;if(x.status==200){it.st='done';done++}else{it.st='err';it.msg='The tablet could not save it ('+(x.responseText||x.status)+')'}draw(it);total();pump()};
+ x.onerror=function(){busy=false;it.st='err';it.msg='Connection lost. Is Game Hub still open on the tablet?';draw(it);total();pump()};
+ x.send(it.f)}
+function games(){fetch('/games').then(function(r){return r.json()}).then(function(g){
+ var h='',any=false;C.forEach(function(s,i){var l=g.filter(function(x){return x.sys==i});if(!l.length)return;any=true;
+  h+='<div class="con">'+s.name+' ('+l.length+')</div>';l.forEach(function(x){h+='<div class="g"><span></span><span>'+mb(x.size)+'</span></div>'})});
+ $('games').innerHTML=any?h:'<div class="empty">No games on the tablet yet.</div>';
+ var k=0,sp=$('games').querySelectorAll('.g span:first-child');C.forEach(function(s,i){g.filter(function(x){return x.sys==i}).forEach(function(x){sp[k++].textContent=x.name})})})}
+function tab(n){$('t0').classList.toggle('on',n==0);$('t1').classList.toggle('on',n==1);$('p0').classList.toggle('hide',n!=0);$('p1').classList.toggle('hide',n!=1);if(n==1)games()}
+$('t0').onclick=function(){tab(0)};$('t1').onclick=function(){tab(1)};
+var dz=$('drop');dz.onclick=function(){$('pick').click()};$('pick').onchange=function(){add(this.files);this.value=''};
+['dragenter','dragover'].forEach(function(e){document.addEventListener(e,function(v){v.preventDefault();dz.classList.add('over')})});
+['dragleave','drop'].forEach(function(e){document.addEventListener(e,function(v){v.preventDefault();if(e=='drop'||!v.relatedTarget)dz.classList.remove('over')})});
+document.addEventListener('drop',function(v){if(v.dataTransfer&&v.dataTransfer.files.length){tab(0);add(v.dataTransfer.files)}});
+fetch('/consoles').then(function(r){return r.json()}).then(function(c){C=c;var h='<option value="-1">Ask each time</option>';C.forEach(function(s,i){h+='<option value="'+i+'">'+s.name+'</option>'});$('def').innerHTML=h});
+</script></body></html>

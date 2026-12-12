@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=World clock
+Comment=Times around the world
+Exec=goya-worldclock
+Icon=preferences-system-time
+Categories=Utility;Clock;
+OnlyShowIn=Goya;

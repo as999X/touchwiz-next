@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Weather
+Comment=Forecast from Open-Meteo
+Exec=goya-weather
+Icon=weather-few-clouds
+Categories=Utility;
+OnlyShowIn=Goya;
+NoDisplay=true

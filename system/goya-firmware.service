@@ -1,0 +1,12 @@
+[Unit]
+Description=goya: Wi-Fi/Bluetooth firmware from the Android partitions
+After=local-fs.target systemd-udev-settle.service
+Before=NetworkManager.service bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/goya-firmware
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

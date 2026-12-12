@@ -1,0 +1,60 @@
+#!/bin/sh
+# tabwiz-libreoffice: LibreOffice for a 768 MB tablet, in the Microsoft Office way of working.
+#  - less memory: no Java, no OpenCL, no Skia/OpenGL drawing (slow and heavy without a real GPU driver),
+#    a smaller picture cache, 20 undo steps, no Quickstarter, no start-centre thumbnails
+#  - looks and works like MS Office: the "Tabbed" ribbon (Home / Insert / Layout ...), Colibre icons
+#    (the Office-like set), files saved as .docx / .xlsx / .pptx unless chosen otherwise
+#  - always the light GTK look: with TabWizDE's dark theme LibreOffice redrew very slowly and stopped answering
+# Used as /usr/local/bin/libreoffice (and soffice): applies the settings once per user, then starts LibreOffice.
+set -u
+PROFILE="${HOME}/.config/libreoffice/4/user"
+XCU="$PROFILE/registrymodifications.xcu"
+STAMP="$PROFILE/.tabwiz-0.14"
+item() { printf '<item oor:path="%s"><prop oor:name="%s" oor:op="fuse"><value>%s</value></prop></item>\n' "$1" "$2" "$3"; }
+settings() {
+	item /org.openoffice.Office.Java/VirtualMachine Enable false
+	item /org.openoffice.Office.Common/Misc UseOpenCL false
+	item /org.openoffice.Office.Common/VCL UseOpenGL false
+	item /org.openoffice.Office.Common/VCL UseSkia false
+	item /org.openoffice.Office.Common/VCL ForceSkia false
+	item /org.openoffice.Office.Common/VCL ForceSkiaRaster false
+	item /org.openoffice.Office.Common/Undo Steps 20
+	item /org.openoffice.Office.Common/Cache/GraphicManager TotalCacheSize 25165824
+	item /org.openoffice.Office.Common/Cache/GraphicManager ObjectCacheSize 6291456
+	item /org.openoffice.Office.Common/Cache/GraphicManager ObjectReleaseTime 120
+	item /org.openoffice.Office.Common/Cache/DrawingEngine OLE_Objects 5
+	item /org.openoffice.Office.Common/Cache/Writer OLE_Objects 5
+	item /org.openoffice.Office.Common/Misc FirstRun false
+	item /org.openoffice.Office.Common/Misc ShowTipOfTheDay false
+	item /org.openoffice.Office.Common/History RecentDocsThumbnail false
+	item /org.openoffice.Office.Common/Misc SymbolStyle colibre
+	item /org.openoffice.Office.Recovery/AutoSave TimeIntervall 10
+	item /org.openoffice.Setup/Office/Factories/org.openoffice.Setup:Factory[\'com.sun.star.text.TextDocument\'] ooSetupFactoryDefaultFilter 'MS Word 2007 XML'
+	item /org.openoffice.Setup/Office/Factories/org.openoffice.Setup:Factory[\'com.sun.star.sheet.SpreadsheetDocument\'] ooSetupFactoryDefaultFilter 'Calc MS Excel 2007 XML'
+	item /org.openoffice.Setup/Office/Factories/org.openoffice.Setup:Factory[\'com.sun.star.presentation.PresentationDocument\'] ooSetupFactoryDefaultFilter 'Impress MS PowerPoint 2007 XML'
+	item /org.openoffice.Office.Common/Save/Document WarnAlienFormat false
+	for app in Writer Calc Impress Draw; do item /org.openoffice.Office.UI.ToolbarMode Active$app notebookbar.ui; done
+	item /org.openoffice.Office.UI.ToolbarMode/Applications/org.openoffice.Office.UI.ToolbarMode:Application[\'Writer\'] Active notebookbar.ui
+	item /org.openoffice.Office.UI.ToolbarMode/Applications/org.openoffice.Office.UI.ToolbarMode:Application[\'Calc\'] Active notebookbar.ui
+	item /org.openoffice.Office.UI.ToolbarMode/Applications/org.openoffice.Office.UI.ToolbarMode:Application[\'Impress\'] Active notebookbar.ui
+}
+apply() {
+	mkdir -p "$PROFILE"
+	if [ ! -s "$XCU" ]; then
+		{ echo '<?xml version="1.0" encoding="UTF-8"?>'
+		  echo '<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+		  settings; echo '</oor:items>'; } > "$XCU"
+	else
+		T=$(mktemp); settings > "$T.items"
+		# the old values of these keys go, the new ones go in before the end
+		grep -v -F -f "$(settings | sed 's/ oor:op.*//' | sort -u > "$T.keys"; echo "$T.keys")" "$XCU" | sed '/<\/oor:items>/d' > "$T"
+		cat "$T.items" >> "$T"; echo '</oor:items>' >> "$T"; mv "$T" "$XCU"; rm -f "$T.items" "$T.keys"
+	fi
+	touch "$STAMP"
+}
+[ "${1:-}" = --apply ] && { apply; exit 0; }
+[ -f "$STAMP" ] || apply
+export SAL_USE_VCLPLUGIN=${SAL_USE_VCLPLUGIN:-gtk3} GTK_THEME=Adwaita SAL_DISABLE_JAVA=1 SAL_DISABLESKIA=1 SAL_FORCEGL=0
+unset DCONF_PROFILE
+# one process: a second window opens in it (less memory); no restore dialog after a hard switch-off
+exec /usr/bin/libreoffice --nologo "$@"

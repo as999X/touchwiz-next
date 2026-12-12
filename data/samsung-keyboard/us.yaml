@@ -1,0 +1,103 @@
+---
+# Samsung keyboard (Galaxy Tab 2, Android 4.0.4) rows for squeekboard: number row, q..p + delete, a..l + Done,
+# shift z..m ,! .? shift, SYM settings space .  (the key pictures come from the firmware through gtk.css)
+outlines:
+    default: { width: 40, height: 46 }
+    number: { width: 40, height: 34 }
+    del: { width: 52, height: 46 }
+    enter: { width: 74, height: 46 }
+    shift: { width: 44, height: 46 }
+    sym: { width: 52, height: 46 }
+    pref: { width: 52, height: 46 }
+    space: { width: 250, height: 46 }
+
+views:
+    base:
+        - "1 2 3 4 5 6 7 8 9 0"
+        - "q w e r t y u i o p BackSpace"
+        - "a s d f g h j k l Return"
+        - "Shift_L z x c v b n m comma period Shift_R"
+        - "show_symbols preferences space apostrophe"
+    upper:
+        - "1 2 3 4 5 6 7 8 9 0"
+        - "Q W E R T Y U I O P BackSpace"
+        - "A S D F G H J K L Return"
+        - "Shift_L Z X C V B N M exclam question Shift_R"
+        - "show_symbols preferences space quotedbl"
+    symbols:
+        - "1 2 3 4 5 6 7 8 9 0"
+        - "! @ # $ % ^ & * ( ) BackSpace"
+        - "- _ = + ; colon ' \" / Return"
+        - "show_more < > [ ] { } \\ comma period slash"
+        - "show_letters preferences space ~"
+    more:
+        - "1 2 3 4 5 6 7 8 9 0"
+        - "` | € £ ¥ ₩ ° • × ÷ BackSpace"
+        - "¡ ¿ « » § ¶ © ® ™ Return"
+        - "show_symbols … ¢ ‰ ← → ↑ ↓ comma period show_symbols"
+        - "show_letters preferences space ~"
+
+buttons:
+    "1": { outline: "number" }
+    "2": { outline: "number" }
+    "3": { outline: "number" }
+    "4": { outline: "number" }
+    "5": { outline: "number" }
+    "6": { outline: "number" }
+    "7": { outline: "number" }
+    "8": { outline: "number" }
+    "9": { outline: "number" }
+    "0": { outline: "number" }
+    Shift_L:
+        action:
+            locking:
+                lock_view: "upper"
+                unlock_view: "base"
+        outline: "shift"
+        icon: "goya-key-shift"
+    Shift_R:
+        action:
+            locking:
+                lock_view: "upper"
+                unlock_view: "base"
+        outline: "shift"
+        icon: "goya-key-shift"
+    BackSpace:
+        outline: "del"
+        icon: "goya-key-backspace"
+        action: "erase"
+    Return:
+        outline: "enter"
+        label: "Done"
+        keysym: "Return"
+    preferences:
+        action: "show_prefs"
+        outline: "pref"
+        icon: "goya-key-settings"
+    show_symbols:
+        action:
+            set_view: "symbols"
+        outline: "sym"
+        label: "SYM"
+    show_more:
+        action:
+            set_view: "more"
+        outline: "shift"
+        label: "1/2"
+    show_letters:
+        action:
+            set_view: "base"
+        outline: "sym"
+        label: "ABC"
+    space:
+        outline: "space"
+        text: " "
+        icon: "goya-key-space"
+    comma: { text: "," , label: ",!" }
+    period: { text: "." , label: ".?" }
+    exclam: { text: "!" }
+    question: { text: "?" }
+    apostrophe: { text: "'" }
+    quotedbl: { text: "\"" }
+    colon: { text: ":" }
+    slash: { text: "/" }

@@ -1,0 +1,28 @@
+#!/usr/bin/python3
+"""goya-make-bootsplash BOOTANIMATION.zip THEMEDIR : turns an Android bootanimation.zip (desc.txt + part folders,
+also accepted inside a flashable zip as system/media/bootanimation.zip) into frames for the Plymouth script theme.
+Frames are fitted to 1024 x 600 (p*.png) and, turned, to 600 x 1024 (r*.png)."""
+import sys, os, io, zipfile, re
+from PIL import Image
+src, out = sys.argv[1], sys.argv[2]
+z = zipfile.ZipFile(src)
+if 'desc.txt' not in z.namelist():
+    inner = next(n for n in z.namelist() if n.endswith('bootanimation.zip'))
+    z = zipfile.ZipFile(io.BytesIO(z.read(inner)))
+desc = z.read('desc.txt').decode().split('\n')
+parts = [l.split()[3] for l in desc[1:] if len(l.split()) >= 4 and l.split()[0] in ('p', 'c')]
+os.makedirs(out, exist_ok=True)
+counts = []
+for pi, part in enumerate(parts[:2]):
+    names = sorted(n for n in z.namelist() if n.startswith(part + '/') and re.search(r'\.(png|jpe?g)$', n, re.I))
+    for i, n in enumerate(names):
+        im = Image.open(io.BytesIO(z.read(n))).convert('RGB')
+        for pre, (W, H), rot in (('p', (1024, 600), False), ('r', (600, 1024), True)):
+            a = im.rotate(-90, expand=True) if rot else im
+            s = min(W / a.width, H / a.height); a = a.resize((int(a.width * s), int(a.height * s)), Image.BILINEAR)
+            a.save(os.path.join(out, f'{pre}{pi}-{i}.png'), optimize=False, compress_level=3)
+    counts.append(len(names))
+while len(counts) < 2: counts.append(counts[0] if counts else 1)
+try: open(os.path.join(out, 'fps'), 'w').write(desc[0].split()[2] + '\n')      # for the desktop loading screen (boot.c)
+except Exception: pass
+print(counts[0], counts[1])

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Photo frame
+Exec=goya-photopick
+Icon=image-x-generic
+NoDisplay=true

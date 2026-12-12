@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AI
+Comment=ChatGPT, Claude and Gemini with your account
+Exec=goya-ai
+Icon=applications-internet
+Categories=Utility;Network;
+Keywords=chatgpt;claude;gemini;ai;assistant;

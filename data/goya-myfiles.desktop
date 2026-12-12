@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=My Files
+Comment=Your files and folders
+Exec=goya-myfiles %U
+Icon=goya-myfiles
+Categories=System;FileManager;
+MimeType=inode/directory;

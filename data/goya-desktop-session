@@ -1,0 +1,19 @@
+#!/bin/sh
+# Goya Desktop session (started by SDDM). goya-session sets the GPU/KMS environment used by phoc too.
+export XDG_CURRENT_DESKTOP=Goya XDG_SESSION_DESKTOP=goya XDG_SESSION_TYPE=wayland
+export MOZ_ENABLE_WAYLAND=1 GDK_BACKEND=wayland,x11 QT_QPA_PLATFORM='wayland;xcb' SDL_VIDEODRIVER=wayland,x11
+export GSK_RENDERER=cairo _JAVA_AWT_WM_NONREPARENTING=1 XCURSOR_SIZE=24
+# GTK programs that are not TabWizDE's own read a dconf database of their own here (Windows 7 icons); other
+# desktops keep the GNOME look (Settings > TouchWiz look > Other programs)
+[ -r /etc/dconf/profile/tabwiz ] && export DCONF_PROFILE=tabwiz
+# text fields talk to Goya's own Samsung keyboard (text-input-v3); an IBus/Fcitx setting from the image would hide it
+export GTK_IM_MODULE=wayland; unset QT_IM_MODULE XMODIFIERS
+mkdir -p "$HOME/.cache"
+# GTK: a finger may move a little during a tap (lists that scroll took small moves for drags)
+mkdir -p "$HOME/.config/gtk-3.0"; S3="$HOME/.config/gtk-3.0/settings.ini"
+grep -q '^\[Settings\]' "$S3" 2>/dev/null || printf '[Settings]\n' >> "$S3"
+grep -q '^gtk-dnd-drag-threshold' "$S3" || sed -i '/^\[Settings\]/a gtk-dnd-drag-threshold=24' "$S3"
+grep -q '^gtk-enable-animations' "$S3" || sed -i '/^\[Settings\]/a gtk-enable-animations=false' "$S3"
+/usr/local/bin/goya-samsung-keyboard >/dev/null 2>&1 || true      # the Samsung keyboard look for squeekboard (osk=squeekboard only)
+[ -f "$HOME/.cache/goya-desktop.log" ] && mv -f "$HOME/.cache/goya-desktop.log" "$HOME/.cache/goya-desktop.old.log"
+exec /usr/local/bin/goya-session wayland /usr/local/bin/goya-desktop > "$HOME/.cache/goya-desktop.log" 2>&1

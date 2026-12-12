@@ -1,0 +1,54 @@
+#!/bin/sh
+# goya-sound-doctor: finds out why there is no sound (Debian 13 on the Galaxy Tab 3 Lite) and writes everything to
+# ~/goya-sound-report.txt. Run it ON THE TABLET as the normal user (not root), with the desktop running:
+#     goya-sound-doctor
+# It plays three short test sounds: say which of them you heard (1, 2, 3 or none).
+R="$HOME/goya-sound-report.txt"
+exec 3>&1
+{
+echo "=== goya-sound-doctor $(date)"
+echo "--- user"; id
+echo "--- kernel"; uname -a
+echo "--- /proc/asound/cards"; cat /proc/asound/cards 2>&1
+echo "--- /proc/asound/pcm"; cat /proc/asound/pcm 2>&1
+echo "--- /dev/snd"; ls -l /dev/snd 2>&1
+echo "--- aplay -l"; aplay -l 2>&1
+echo "--- aplay -L (short)"; aplay -L 2>&1 | head -40
+echo "--- dmesg (sound)"; dmesg 2>/dev/null | grep -iE 'snd|sound|audio|asoc|codec|pm80|i2s|sspa|alsa' | tail -40 || echo "(dmesg needs root: sudo dmesg | grep -i snd)"
+echo "--- packages"; dpkg -l 2>/dev/null | grep -E '^ii +(pipewire|wireplumber|pulseaudio|alsa-ucm-conf|alsa-utils|libspa-0.2-modules|pipewire-pulse|pipewire-alsa)' | awk '{print $2, $3}'
+echo "--- user services"
+for u in pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service pulseaudio.service; do
+	printf '%-24s %s / %s\n' "$u" "$(systemctl --user is-enabled $u 2>&1)" "$(systemctl --user is-active $u 2>&1)"; done
+echo "--- processes"; ps -eo user,pid,args | grep -E 'pipewire|wireplumber|pulseaudio' | grep -v grep
+echo "--- wpctl status"; wpctl status 2>&1 | head -60
+echo "--- pactl info"; pactl info 2>&1 | head -20
+echo "--- pactl sinks"; pactl list short sinks 2>&1
+echo "--- wireplumber log"; journalctl --user -u wireplumber -u pipewire -n 60 --no-pager 2>&1 | tail -60
+echo "--- old wireplumber 0.4 config files (ignored by Debian 13's wireplumber 0.5)"
+ls -la "$HOME/.config/wireplumber" /etc/wireplumber 2>&1 | head -30
+find "$HOME/.config/wireplumber" /etc/wireplumber -name '*.lua' 2>/dev/null
+echo "--- asound config"; ls -la /etc/asound.conf "$HOME/.asoundrc" /var/lib/alsa/asound.state 2>&1; cat /etc/asound.conf 2>/dev/null
+echo "--- alsa UCM for this card"; for c in /proc/asound/card*/id; do n=$(cat $c); echo "card id: $n"; ls -d /usr/share/alsa/ucm2/*/$n* /usr/share/alsa/ucm2/conf.d/$n* 2>/dev/null; done
+for c in $(ls /proc/asound | grep -E '^card[0-9]+$' | sed 's/card//'); do
+	echo "--- amixer -c $c (controls)"; amixer -c $c scontents 2>&1 | head -150
+done
+} > "$R" 2>&1
+
+echo "Test 1: through PipeWire (pw-play)" >&3
+T=/usr/share/sounds/freedesktop/stereo/bell.oga; [ -f "$T" ] || T=$(ls /usr/local/share/goya/touchwiz/sounds/*.ogg 2>/dev/null | head -1)
+{ echo "--- test 1: pw-play $T"; timeout 6 pw-play "$T" 2>&1; echo "exit $?"; } >> "$R"
+sleep 1
+echo "Test 2: through the PulseAudio layer (paplay)" >&3
+{ echo "--- test 2: paplay"; timeout 6 paplay "$T" 2>&1; echo "exit $?"; } >> "$R"
+sleep 1
+echo "Test 3: straight to the sound chip (PipeWire paused for 4 s)" >&3
+{
+	echo "--- test 3: speaker-test on the hardware"
+	systemctl --user stop pipewire.socket pipewire-pulse.socket wireplumber pipewire pipewire-pulse 2>&1
+	sleep 1
+	for d in plughw:0,0 default; do echo "device $d"; timeout 5 speaker-test -D $d -c 2 -t sine -f 600 -l 1 2>&1 | tail -6; done
+	systemctl --user start pipewire.socket pipewire-pulse.socket pipewire wireplumber pipewire-pulse 2>&1
+} >> "$R" 2>&1
+echo >&3
+echo "Report written: $R" >&3
+echo "Send this file to Claude and say which test you heard (1, 2, 3 or none)." >&3

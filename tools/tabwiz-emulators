@@ -1,0 +1,57 @@
+#!/bin/sh
+# tabwiz-emulators [--psp]: game console emulators for the tablet (run as root on the tablet, or by the
+# installer inside the card's system). What the Galaxy Tab 3 Lite (2 x Cortex-A9 1.2 GHz, 768 MB) can run:
+#   full speed: NES, SNES, Game Boy / Color / Advance, Mega Drive / Master System, PC Engine
+#   mostly full speed: PlayStation 1 (pcsx_rearmed, built here: it has an ARM NEON recompiler)
+#   light games only: Nintendo 64 (mupen64plus), Nintendo DS (desmume)
+#   2D / light games only, slow: PSP (--psp builds PPSSPP's libretro core: about 2 hours on the tablet)
+#   not possible: PlayStation 2, GameCube, Wii, Switch (need several times this processor and memory)
+# Game Hub lists the games and starts RetroArch with its touch gamepad on the screen.
+set -u
+PSP=0; [ "${1:-}" = --psp ] && PSP=1
+export DEBIAN_FRONTEND=noninteractive
+have() { apt-cache show "$1" >/dev/null 2>&1; }
+want="retroarch retroarch-assets libretro-core-info libretro-nestopia libretro-snes9x libretro-mgba libretro-gambatte libretro-genesisplusgx libretro-beetle-pce-fast libretro-desmume mupen64plus-ui-console mupen64plus-video-rice mupen64plus-audio-sdl mupen64plus-input-sdl mupen64plus-rsp-hle"
+pk=""; for p in $want; do have "$p" && pk="$pk $p"; done
+echo "emulators: installing$pk"
+apt-get install -y --no-install-recommends $pk >/dev/null 2>&1 || echo "  (some emulator packages did not install)"
+CORES=/usr/local/lib/libretro; mkdir -p $CORES
+build_core() {   # name repo makefile-args
+	n=$1; repo=$2; shift 2
+	[ -f "$CORES/${n}_libretro.so" ] && return 0
+	apt-get install -y --no-install-recommends git build-essential zlib1g-dev >/dev/null 2>&1 || return 1
+	d=$(mktemp -d); echo "  building $n from $repo (this takes a while)…"
+	if git clone --depth 1 "$repo" "$d/src" >/dev/null 2>&1 && (cd "$d/src" && make -j2 -f Makefile.libretro "$@" >"$d/log" 2>&1); then
+		cp "$d/src/${n}_libretro.so" "$CORES/" && echo "  $n: ok"
+	else echo "  $n: the build failed (log: $d/log)"; return 1; fi
+	rm -rf "$d/src"
+}
+# PlayStation 1: pcsx_rearmed with the ARMv7 NEON recompiler
+build_core pcsx_rearmed https://github.com/libretro/pcsx_rearmed.git platform=armv7-neon-hardfloat || true
+[ $PSP = 1 ] && { apt-get install -y --no-install-recommends cmake libgl-dev libegl-dev >/dev/null 2>&1
+	d=$(mktemp -d); echo "  building PPSSPP (PSP), about 2 hours…"
+	git clone --depth 1 --recursive https://github.com/hrydgard/ppsspp.git "$d/p" >/dev/null 2>&1 && mkdir -p "$d/p/b" && cd "$d/p/b" &&
+	cmake .. -DLIBRETRO=ON -DCMAKE_BUILD_TYPE=Release -DUSING_GLES2=ON -DARMV7=ON >/dev/null 2>&1 && make -j2 >"$d/log" 2>&1 &&
+	cp lib/ppsspp_libretro.so $CORES/ && echo "  PPSSPP: ok" || echo "  PPSSPP: the build failed (log: $d/log)"; }
+# RetroArch defaults for every user: the touch gamepad, the cores folder, threaded video, no shaders
+mkdir -p /etc/skel/.config/retroarch
+cat > /etc/skel/.config/retroarch/retroarch.cfg <<CFG
+libretro_directory = "~/.config/retroarch/cores"
+input_overlay_enable = "true"
+input_overlay_opacity = "0.6"
+input_overlay = "/usr/share/libretro/overlays/gamepads/neo-retropad/neo-retropad.cfg"
+video_threaded = "true"
+video_driver = "gl"
+video_shader_enable = "false"
+audio_latency = "96"
+rewind_enable = "false"
+menu_driver = "ozone"
+pause_nonactive = "true"
+CFG
+for h in /home/*; do u=$(basename "$h"); id "$u" >/dev/null 2>&1 || continue
+	mkdir -p "$h/.config/retroarch/cores"
+	[ -f "$h/.config/retroarch/retroarch.cfg" ] || cp /etc/skel/.config/retroarch/retroarch.cfg "$h/.config/retroarch/"
+	for c in /usr/lib/*/libretro/*.so $CORES/*.so; do [ -f "$c" ] && ln -sf "$c" "$h/.config/retroarch/cores/"; done
+	chown -R "$u:$u" "$h/.config/retroarch"
+done
+echo "emulators: done. Add games in Game Hub (Upload / from a folder), or open them in RetroArch."
