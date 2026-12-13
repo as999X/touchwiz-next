@@ -106,8 +106,38 @@ window.setTimeout=window.setInterval=function(){return 0};window.requestAnimatio
 document.querySelectorAll('video,audio').forEach(function(v){try{v.pause()}catch(e){}});
 try{for(var w of (window.__gw||[]))w.terminate();}catch(e){} return 1;})();'''
 
+def _cfg(key, default):
+    for f in ('/etc/goya/desktop.conf', os.path.join(HOME, '.config/goya/desktop.conf')):
+        try:
+            for line in open(f):
+                if line.startswith(key + '='): default = line.split('=', 1)[1].strip()
+        except Exception: pass
+    return default
+def _lookd():
+    """the look tabwiz-lookd gives every TouchWiz Next app (the same answer libtw apps get), or ''"""
+    import socket
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(0.2)
+        s.connect('\0tabwiz-look-%d' % os.getuid()); a = s.recv(64).decode().strip(); s.close(); return a
+    except Exception: return ''
+def which_look():
+    """the same rule as libtw (lib/tw_ui.c which_look): TouchWiz pictures only in the TouchWiz look; GNOME / Plasma /
+    the desktop's own look use no Samsung file at all"""
+    a = _lookd()
+    if a: return a
+    if 'Goya' in os.environ.get('XDG_CURRENT_DESKTOP', ''): return _cfg('apps_look_inside', 'touchwiz')
+    o = _cfg('apps_look_other', 'gnome')
+    return 'native' if o == 'touchwiz' else o
+SAMSUNG = which_look() == 'touchwiz'
+# the theme's own icons for the other looks (Adwaita / Breeze names)
+THEME_ICONS = {'ic_back_holo_dark': 'go-previous-symbolic', 'ic_forward_holo_dark': 'go-next-symbolic',
+               'ic_refresh_holo_dark': 'view-refresh-symbolic', 'ic_bookmarks_holo_dark': 'user-bookmarks-symbolic',
+               'ic_search_holo_dark': 'system-search-symbolic', 'ic_menu_overflow': 'open-menu-symbolic',
+               'ic_tab_close': 'window-close-symbolic'}
+
 def tw_file(rel):
-    """a picture of the tablet's firmware (Galaxy Tab 2 SecBrowser, imported as ics-*)"""
+    """a picture of the tablet's firmware (Galaxy Tab 2 SecBrowser, imported as ics-*); none outside the TouchWiz look"""
+    if not SAMSUNG: return None
     for b in (os.path.join(HOME, '.local/share/goya/touchwiz'), '/usr/local/share/goya/touchwiz'):
         for ext in ('.png', '.jpg'):
             if os.path.exists(os.path.join(b, rel + ext)): return os.path.join(b, rel + ext)
@@ -116,7 +146,16 @@ def B(name): return tw_file('ics-secbrowser/' + name)
 
 def F(name): return tw_file('ics-framework/' + name)
 
+PLAIN_CSS = (".tabstrip { padding: 0 4px; min-height: 44px; }\n"
+             ".tab { border: none; padding: 0 10px; min-height: 38px; margin: 4px 2px 0 2px; border-radius: 8px 8px 0 0; }\n"
+             ".tab.active { background-color: @theme_base_color; }\n.tab label { font-weight: bold; }\n"
+             ".newtab { font-size: 22px; min-width: 40px; }\n.toolbar { padding: 4px 6px; min-height: 44px; background-color: @theme_base_color; }\n"
+             ".url { min-height: 32px; font-size: 16px; }\n.prog { min-height: 3px; } .prog progress { min-height: 3px; } .prog trough { min-height: 3px; border: none; }\n"
+             ".bar { padding: 4px 10px; }\n.bmbar { padding: 0 6px; min-height: 48px; }\n"
+             ".bmtab { padding: 0 18px; min-height: 48px; border-radius: 0; } .bmtab:checked { border-bottom: 3px solid @theme_selected_bg_color; }\n")
+
 def make_css():
+    if not SAMSUNG: return PLAIN_CSS.encode()   # GNOME / Plasma / the desktop's own look: its GTK theme draws it
     """SecBrowser (Android 4.0.4, photos browser-mostvisited / browser-keyboard-abc): light tab strip with the grey
     active tab, the navy "+" tab, the overflow menu on the right; dark URL bar with a white field (favicon left,
     star right), search and bookmarks buttons after it"""
@@ -261,12 +300,15 @@ class Browser(Gtk.ApplicationWindow):
                     fav = Gdk.pixbuf_get_from_surface(tx, 0, 0, tx.get_width(), tx.get_height())
                     if fav: fav = fav.scale_simple(22, 22, GdkPixbuf.InterpType.BILINEAR)
             except Exception: fav = None
-        self.url.set_icon_from_pixbuf(Gtk.EntryIconPosition.PRIMARY, fav or self.pixbuf(B('ic_favicon_default'), 24))
+        def put(pos, pb, name):
+            if pb or SAMSUNG: self.url.set_icon_from_pixbuf(pos, pb)
+            else: self.url.set_icon_from_icon_name(pos, name)   # the other looks: the theme's icons
+        put(Gtk.EntryIconPosition.PRIMARY, fav or self.pixbuf(B('ic_favicon_default'), 24), 'web-browser-symbolic')
         if self.url.has_focus() and self.url.get_text():
-            self.url.set_icon_from_pixbuf(Gtk.EntryIconPosition.SECONDARY, self.pixbuf(B('ic_tab_close'), 26))
+            put(Gtk.EntryIconPosition.SECONDARY, self.pixbuf(B('ic_tab_close'), 26), 'edit-clear-symbolic')
         else:
             # the orange star of the photos (add / remove bookmark)
-            self.url.set_icon_from_pixbuf(Gtk.EntryIconPosition.SECONDARY, self.pixbuf(B('ic_bookmark_on_holo_dark'), 30))
+            put(Gtk.EntryIconPosition.SECONDARY, self.pixbuf(B('ic_bookmark_on_holo_dark'), 30), 'starred-symbolic')
         return False
 
     def on_url_icon(self, e, pos, ev):
@@ -283,6 +325,9 @@ class Browser(Gtk.ApplicationWindow):
                 if pb.get_height() > size: pb = pb.scale_simple(int(pb.get_width() * size / pb.get_height()), size, GdkPixbuf.InterpType.BILINEAR)
                 im = button.get_image() or Gtk.Image(); im.set_from_pixbuf(pb); button.set_image(im); button.set_always_show_image(True); button.set_label(''); return
             except Exception: pass
+        n = THEME_ICONS.get(name)
+        if n and not SAMSUNG and Gtk.IconTheme.get_default().has_icon(n):
+            button.set_image(Gtk.Image.new_from_icon_name(n, Gtk.IconSize.LARGE_TOOLBAR)); button.set_always_show_image(True); button.set_label(''); return
         button.set_label(fallback)
 
     def filter_saved(self, store, res, name):
@@ -383,7 +428,8 @@ class Browser(Gtk.ApplicationWindow):
     _tabpix = {}
     def draw_tab(self, w, cr):
         """SecBrowser tab: the firmware tab picture in a shape with a slanted right edge (top-left to bottom-right,
-        parallel to the "+" tab), joined to the URL bar below"""
+        parallel to the "+" tab), joined to the URL bar below; the other looks: the GTK theme draws the tab"""
+        if not SAMSUNG: return False
         a = w.get_allocation(); W, H = a.width, a.height
         on = w.get_style_context().has_class('active')
         key = (on, W, H)

@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Music Player
+Name[ar]=مشغل الموسيقى
 Comment=Play your music
 Exec=goya-music %f
 Icon=goya-music

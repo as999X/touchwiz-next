@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Memo
+Name[ar]=المذكرة
 Comment=Notes and text files
 Exec=goya-memo %f
 Icon=goya-memo

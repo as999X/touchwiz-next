@@ -120,7 +120,8 @@ static void lookd_ask(char *out, size_t n) {
 extern char *program_invocation_short_name;
 static const char *which_look(void) {
 	static char ans[32]; static bool started;
-	if (!strcmp(program_invocation_short_name, "goya-settings")) return "touchwiz";   /* Settings keeps the TouchWiz look */
+	/* Settings and the setup screen keep the TouchWiz look (the setup also runs outside a TabWizDE session) */
+	if (!strcmp(program_invocation_short_name, "goya-settings") || !strcmp(program_invocation_short_name, "goya-setup")) return "touchwiz";
 	lookd_ask(ans, sizeof ans);
 	if (!ans[0] && in_tabwiz() && !started) {   /* inside TabWizDE it is always wanted: start it */
 		started = true;
@@ -284,49 +285,51 @@ bool tw_dragging(void) { return T.captured != 0; }
 
 /* ------------------------------------------------------------------ scrolling (drag + fling, like ICS lists) */
 #define NS 32
-static struct scr { int id; double off, vel, max; bool fling; double last_t; bool horiz; } sc[NS];
+/* Android 4 exactly: the finger moves the list 1:1 after the touch slop (AbsListView), at the lift the
+ * VelocityTracker (lsq2) gives the speed and OverScroller's spline flings it (tw_aosp_scroll.h); it stops at the ends */
+static struct scr { int id; double off, max; bool fling; struct aosp_fling f; bool horiz; } sc[NS];
 static struct scr *scr_get(int id) {
 	for (int i = 0; i < NS; i++) if (sc[i].id == id) return &sc[i];
 	for (int i = 0; i < NS; i++) if (!sc[i].id) { sc[i].id = id; return &sc[i]; }
 	return &sc[0];
 }
-void tw_scroll_to(int id, double y) { struct scr *s = scr_get(id); s->off = y; s->vel = 0; s->fling = false; tw_redraw(); }
+void tw_scroll_to(int id, double y) { struct scr *s = scr_get(id); s->off = y; s->fling = s->f.on = false; tw_redraw(); }
 static double scroll_common(cairo_t *cr, int id, tw_rect r, double content, bool horiz) {
 	struct scr *s = scr_get(id); s->horiz = horiz;
 	double view = horiz ? r.w : r.h;
 	s->max = fmax(0, content - view);
 	double now = tw_now();
 	/* the finger: a press inside the area, then movement past the slop in our direction, captures it */
+	bool first = false;
 	if (T.down && !T.captured && T.slop_out && tw_in(r, T.px, T.py) && tw_can_hit(T.px, T.py)) {
 		double ddx = fabs(T.x - T.px), ddy = fabs(T.y - T.py);
-		if ((horiz ? ddx > ddy : ddy >= ddx) && s->max > 0) { T.captured = id; s->fling = false; }
+		if ((horiz ? ddx > ddy : ddy >= ddx) && s->max > 0) { T.captured = id; s->fling = s->f.on = false; first = true; }
 	}
 	if (T.captured == id) {
-		double d = horiz ? T.x - T.prev_x : T.y - T.prev_y;
+		double d;
+		if (first) {   /* startScrollIfNeeded: mMotionCorrection = touch slop, the list does not jump by the slop */
+			double raw = horiz ? T.x - T.px : T.y - T.py;
+			d = raw > 0 ? fmax(0, raw - TW_SLOP) : fmin(0, raw + TW_SLOP);
+		} else d = horiz ? T.x - T.prev_x : T.y - T.prev_y;
 		s->off -= d;
 		if (T.released) {
-			/* velocity from the last 100 ms of movement */
-			int n = T.vel_n < 8 ? T.vel_n : 8; double v = 0;
-			if (n >= 2) {
-				struct tw_vs a = T.vel[(T.vel_n - 1) % 8], b = a;
-				for (int k = 2; k <= n; k++) { struct tw_vs c = T.vel[(T.vel_n - k) % 8]; if (a.t - c.t > 100) break; b = c; }
-				double dt = a.t - b.t; if (dt > 5) v = -((horiz ? a.x - b.x : a.y - b.y) / dt);   /* px per ms */
-			}
-			if (T.release_t - (T.vel_n ? T.vel[(T.vel_n - 1) % 8].t : 0) > 50) v = 0;   /* finger stopped before lifting */
-			/* like Android 4: the list stops with the finger; only a real flick (> 0.6 px/ms) glides on */
-			if (v > 4) v = 4;
-			if (v < -4) v = -4;
-			s->vel = v; s->fling = fabs(v) > 0.6; s->last_t = now;
+			float vx, vy; aosp_vt_velocity(&T.vt, &vx, &vy);
+			float v = -(horiz ? vx : vy);                    /* the content moves against the finger */
+			if (s->off < 0) s->off = 0;
+			if (s->off > s->max) s->off = s->max;
+			aosp_fling_start(&s->f, now, s->off, v);
+			s->fling = s->f.on;
 		}
 	} else if (s->fling) {
-		double dt = fmin(50, now - s->last_t); s->last_t = now;
-		s->off += s->vel * dt;
-		s->vel *= exp(-dt / 110.0);   /* strong friction: a flick is over in under half a second */
-		if (fabs(s->vel) < 0.06 || s->off < 0 || s->off > s->max) s->fling = false;
-		tw_animate();
+		double pos = s->off;
+		if (aosp_fling_pos(&s->f, now, &pos)) {
+			s->off = pos;
+			if (s->off <= 0 || s->off >= s->max) s->fling = s->f.on = false;   /* reached an end: stop (edge) */
+			else tw_animate();
+		} else { s->off = pos; s->fling = false; }
 	}
 	/* a press stops a fling */
-	if (T.pressed && tw_in(r, T.px, T.py)) s->fling = false;
+	if (T.pressed && tw_in(r, T.px, T.py)) s->fling = s->f.on = false;
 	/* mouse wheel */
 	if (T.wheel != 0 && tw_in(r, T.wheel_x, T.wheel_y)) { s->off += T.wheel * 4; T.wheel = 0; }
 	if (s->off < 0) s->off = 0;
@@ -414,6 +417,7 @@ bool tw_entry(int id, tw_rect r, char *buf, size_t n, const char *hint, double s
 		}
 		tw_rect tr = tw_r(r.x + 8, r.y, r.w - 16, r.h);
 		cairo_save(cr); cairo_rectangle(cr, tr.x - 2, tr.y, tr.w + 4, tr.h); cairo_clip(cr);
+		tw_unflip(cr, tr.x, tr.w); tw__unflipped++;   /* a mirrored app: the field's text, caret and selection in their own direction */
 		if (!buf[0] && hint) tw_text(cr, hint, tr, size, FG2, TW_MIDDLE);
 		else {
 			char mt[1024]; size_t sc; const char *sb = shown(buf, E.caret > strlen(buf) ? strlen(buf) : E.caret, &sc, mt, sizeof mt, pw);
@@ -430,6 +434,7 @@ bool tw_entry(int id, tw_rect r, char *buf, size_t n, const char *hint, double s
 		}
 		if (focused && !buf[0] && fmod(tw_now(), 1000) < 600) tw_fill_rect(cr, tw_r(tr.x, r.y + r.h / 2 - size * 0.65, 2, size * 1.3), HOLO);
 		/* (an empty field: the caret at the start side of the keyboard's language is not known here; left as Android 4) */
+		tw__unflipped--;
 		cairo_restore(cr);
 		static unsigned blink; if (focused && !blink) blink = tw_timer(500, true, (void (*)(void *))tw_redraw, NULL);
 		if (!T.focus && blink) { tw_timer_stop(blink); blink = 0; }

@@ -1,7 +1,0 @@
-#!/bin/sh
-# goya-perf: GPU (GC1000) and memory bus at their highest clock (less lag); CPU keeps scaling (battery)
-for d in /sys/class/devfreq/*; do
-	[ -w "$d/governor" ] || continue
-	grep -qw performance "$d/available_governors" 2>/dev/null && echo performance > "$d/governor"
-	echo "$(basename "$d"): $(cat "$d/governor") $(cat "$d/cur_freq" 2>/dev/null)"
-done

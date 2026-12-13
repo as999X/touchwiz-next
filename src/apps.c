@@ -249,6 +249,8 @@ static int app_cmp(const void *a, const void *b) {
 void apps_load(void) {
 	const char *lc = setlocale(LC_MESSAGES, "");
 	if (!lc) lc = getenv("LANG");
+	const char *tl = getenv("TABWIZ_LANG");   /* Settings > Language and input, also without that locale on the card */
+	if (tl && *tl && strcmp(tl, "en")) lc = tl;
 	if (lc && strcmp(lc, "C") && strcmp(lc, "POSIX")) {
 		snprintf(lang_full, sizeof lang_full, "%s", lc);
 		lang_full[strcspn(lang_full, ".@")] = 0;

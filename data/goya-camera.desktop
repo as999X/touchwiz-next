@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Camera
+Name[ar]=الكاميرا
 Comment=Take pictures
 Exec=goya-camera
 Icon=goya-camera

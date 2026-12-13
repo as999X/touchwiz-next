@@ -99,7 +99,7 @@ static void art(cairo_t *cr, song *s, tw_rect r) {
 		double iw = cairo_image_surface_get_width(s->img), ih = cairo_image_surface_get_height(s->img), side = fmin(iw, ih), k = r.w / side;
 		cairo_save(cr); cairo_rectangle(cr, r.x, r.y, r.w, r.h); cairo_clip(cr);
 		cairo_translate(cr, r.x - (iw - side) / 2 * k, r.y - (ih - side) / 2 * k); cairo_scale(cr, k, k);
-		cairo_set_source_surface(cr, s->img, 0, 0); cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD); cairo_paint(cr); cairo_restore(cr);
+		tw_unflip_surface(cr, s->img); cairo_set_source_surface(cr, s->img, 0, 0); cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD); cairo_paint(cr); cairo_restore(cr);
 	} else if (!tw_pic_fill(cr, MH "musichub_album_art_small", r)) tw_fill_rect(cr, r, 0x50555b);
 }
 

@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Volume
+Name[ar]=مستوى الصوت
 Exec=goya-volume
 Icon=audio-volume-high
 NoDisplay=true

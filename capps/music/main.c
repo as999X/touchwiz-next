@@ -154,7 +154,10 @@ static void next(bool auto_) {
 }
 static void prev(void) { if (pl && tw_video_pos(pl) > 3) tw_video_seek(pl, 0); else play(cur > 0 ? cur - 1 : 0); }
 static void toggle(void) { if (!pl) play(cur >= 0 ? cur : 0); else tw_video_play(pl, !tw_video_playing(pl)); }
-static void tick(void *ud) { (void)ud; if (pl && tw_video_state(pl) == 2) next(true); if (pl && tw_video_playing(pl)) tw_redraw(); }
+static void media_update(void);
+/* media_update here too: behind the lock screen or another app no frame is drawn, so the lock screen's and the
+ * notification panel's player card never heard of the next song or of a pause from the headset */
+static void tick(void *ud) { (void)ud; if (pl && tw_video_state(pl) == 2) next(true); media_update(); if (pl && tw_video_playing(pl)) tw_redraw(); }
 
 /* ------------------------------------------------------------------ drawing */
 static bool pbtn(cairo_t *cr, int id, tw_rect r, const char *pic) {
@@ -218,7 +221,7 @@ static void player(cairo_t *cr, tw_rect R, bool full) {
 	if (art && art_for == cur) {
 		double pw = cairo_image_surface_get_width(art), ph = cairo_image_surface_get_height(art), k = asz / fmax(pw, ph);
 		cairo_save(cr); cairo_translate(cr, ax + (asz - pw * k) / 2, ay + th + (asz - ph * k) / 2); cairo_scale(cr, k, k);
-		cairo_set_source_surface(cr, art, 0, 0); cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD); cairo_paint(cr); cairo_restore(cr);
+		tw_unflip_surface(cr, art); cairo_set_source_surface(cr, art, 0, 0); cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD); cairo_paint(cr); cairo_restore(cr);
 	} else if (!put(cr, "music_player_thumb_00", ar)) put(cr, "music_album_default", ar);
 	tw_rect tr = tw_r(R.x, ay, R.w, th);
 	if (!put(cr, "music_controller_title_bg", tr)) tw_fill_rect(cr, tr, 0x1a1a1a);
@@ -264,6 +267,7 @@ static void media_action(const char *a) {
 	else if (!strcmp(a, "Previous")) prev();
 }
 static void media_update(void) {
+	tw_media_poll();
 	static int lc = -3, ls = -1; static cairo_surface_t *la;
 	int st = pl && cur >= 0 ? (tw_video_playing(pl) ? 1 : 2) : 0;
 	if (cur == lc && st == ls && art == la) return;
@@ -326,7 +330,7 @@ static void lplayer(cairo_t *cr, tw_rect R) {
 		double pw = cairo_image_surface_get_width(art), ph = cairo_image_surface_get_height(art), k = asz / fmin(pw, ph);
 		cairo_save(cr); tw_round_rect(cr, ar, rad); cairo_clip(cr);
 		cairo_translate(cr, ax + (asz - pw * k) / 2, ay + (asz - ph * k) / 2); cairo_scale(cr, k, k);
-		cairo_set_source_surface(cr, art, 0, 0); cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD); cairo_paint(cr); cairo_restore(cr);
+		tw_unflip_surface(cr, art); cairo_set_source_surface(cr, art, 0, 0); cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD); cairo_paint(cr); cairo_restore(cr);
 	} else tw_sym(cr, "audio-x-generic", tw_r(ax, ay, asz, asz), fg2);
 	double y = ay + asz + 18;
 	tw_text(cr, sg ? sg->title : (!NS ? (loaded ? "No music" : "Looking for music…") : "Nothing playing"), tw_r(R.x + 24, y, R.w - 48, 28), 20, fg, TW_CENTER | TW_MIDDLE | (gn ? TW_BOLD : 0));

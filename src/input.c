@@ -57,10 +57,11 @@ static void volume(const char *delta) {
 }
 
 static struct wl_event_source *power_timer; static bool power_woke, power_long;
-static int power_hold(void *d) { power_long = true; if (!G.blanked && !lock_active()) ui_power_menu(); return 0; }
+static int power_hold(void *d) { power_long = true; if (!G.blanked) ui_power_menu(); return 0; }   /* the lock screen and the setup too */
 /* returns true when the key was a shell key */
 static bool shell_key(struct kbd *k, uint32_t code, bool pressed) {
 	uint32_t mods = wlr_keyboard_get_modifiers(k->kb);
+	if ((code == KEY_BACK || code == KEY_ESC) && ui_power_open()) { if (pressed) ui_power_close(); return true; }   /* back closes Device options */
 	if (lock_active() && code != KEY_POWER && code != KEY_VOLUMEUP && code != KEY_VOLUMEDOWN) {
 		if (pressed && G.blanked && (code == KEY_HOMEPAGE || (code == KEY_HOME && k->gpio))) screen_blank(false);
 		if (pressed && (code == KEY_BACK || code == KEY_ESC)) lock_back();

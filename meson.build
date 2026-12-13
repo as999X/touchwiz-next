@@ -1,4 +1,4 @@
-project('goya-desktop', 'c', version: '1.0-alpha5', default_options: ['c_std=gnu11', 'warning_level=1', 'optimization=2'])
+project('goya-desktop', 'c', version: '1.0-alpha6', default_options: ['c_std=gnu11', 'warning_level=1', 'optimization=2'])
 # snprintf into fixed buffers cuts long text on purpose
 add_project_arguments('-Wno-format-truncation', language: 'c')
 add_project_arguments('-DWLR_USE_UNSTABLE', '-Wno-unused-parameter', '-Wno-missing-field-initializers', language: 'c')
@@ -12,7 +12,7 @@ endforeach
 deps = [dependency('wlroots-0.18'), dependency('wayland-server'), dependency('xkbcommon'), dependency('cairo'),
   dependency('pangocairo'), dependency('gdk-pixbuf-2.0'), dependency('libdrm'), dependency('pixman-1'),
   dependency('xcb'), dependency('gio-2.0'), dependency('threads'), meson.get_compiler('c').find_library('m'), meson.get_compiler('c').find_library('crypt'), dependency('libjpeg')]
-executable('goya-desktop', 'src/main.c', 'src/views.c', 'src/input.c', 'src/im.c', 'src/apps.c', 'src/ui.c', 'src/notify.c', 'src/tw.c', 'src/lock.c', 'src/kbd.c', 'src/osk.c', 'src/boot.c', 'src/cachekeep.c', 'src/cast.c', protos,
+executable('goya-desktop', 'src/main.c', 'src/views.c', 'src/input.c', 'src/im.c', 'src/apps.c', 'src/ui.c', 'src/notify.c', 'src/tw.c', 'src/lock.c', 'src/kbd.c', 'src/osk.c', 'src/boot.c', 'src/cachekeep.c', 'src/cast.c', 'lib/tw_i18n.c', protos,
   dependencies: deps, install: true)
 executable('tabwiz-lookd', 'src/lookd.c', install: true)
 executable('goya-sounds', 'src/sounds.c', dependencies: [dependency('gstreamer-1.0'), dependency('gstreamer-app-1.0'), meson.get_compiler('c').find_library('dl', required: false)], install: true)
@@ -27,7 +27,7 @@ endforeach
 twdeps = [dependency('wayland-client'), dependency('xkbcommon'), dependency('cairo'), dependency('pangocairo'),
   dependency('libcurl'), dependency('json-c'), dependency('gstreamer-1.0'), dependency('gstreamer-app-1.0'), dependency('gstreamer-video-1.0'),
   dependency('libjpeg'), dependency('gio-2.0'), dependency('gdk-pixbuf-2.0'), dependency('threads'), meson.get_compiler('c').find_library('m')]
-libtw = shared_library('tw', 'lib/tw_wl.c', 'lib/tw_draw.c', 'lib/tw_ui.c', 'lib/tw_net.c', 'lib/tw_video.c', 'lib/tw_util.c', 'lib/tw_media.c', 'lib/tw_looks.c', cprotos,
+libtw = shared_library('tw', 'lib/tw_wl.c', 'lib/tw_draw.c', 'lib/tw_ui.c', 'lib/tw_net.c', 'lib/tw_video.c', 'lib/tw_util.c', 'lib/tw_media.c', 'lib/tw_looks.c', 'lib/tw_i18n.c', cprotos,
   dependencies: twdeps, include_directories: include_directories('lib'), install: true, install_dir: get_option('prefix') / 'lib')
 tw = declare_dependency(link_with: libtw, include_directories: include_directories('lib'), dependencies: twdeps)
 capps = {

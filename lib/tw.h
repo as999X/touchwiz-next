@@ -37,6 +37,7 @@ const char *tw_app_id(void); const char *tw_app_title(void);
 /* "this app plays sound" (MPRIS): state 1 playing, 2 paused, 0 stopped; art may be NULL; cb gets "PlayPause", "Play",
  * "Pause", "Next", "Previous" or "Stop" on the main thread (from the lock screen, the panel, headsets, other desktops) */
 void tw_media_set(const char *title, const char *artist, cairo_surface_t *art, int state, bool prev, bool next, void (*cb)(const char *action));
+void tw_media_poll(void);               /* call from a timer: the lock screen's buttons when not on the bus */
 void tw_media_clear(void);              /* thread safe: cb runs on the main thread */
 void tw_thread(void (*work)(void *), void (*done)(void *), void *ud);   /* work in a thread, done on the main thread */
 
@@ -105,6 +106,13 @@ void tw_round_rect(cairo_t *cr, tw_rect r, double rad);
 enum { TW_LEFT = 0, TW_CENTER = 1, TW_RIGHT = 2, TW_BOLD = 4, TW_WRAP = 8, TW_MIDDLE = 16, TW_LIGHT = 32, TW_NOELLIPSIS = 64 };
 double tw_text(cairo_t *cr, const char *s, tw_rect r, double size, uint32_t color, int flags);   /* returns the height used */
 double tw_text_w(const char *s, double size, int flags);
+/* languages (tw_i18n.c): the text of the chosen language for an English text; a right-to-left language mirrors the
+ * layout of the app; a picture painted by the app itself keeps its direction with tw_unflip* */
+const char *tw_tr(const char *english);
+const char *tw_lang(void);
+bool tw_rtl(void);
+void tw_unflip(cairo_t *cr, double x, double w);
+void tw_unflip_surface(cairo_t *cr, cairo_surface_t *s);
 double tw_text_caret_x(const char *s, size_t idx, double size, int flags);   /* caret x before byte idx (bidi) */
 bool tw_text_rtl(const char *s);         /* the text starts right to left (Arabic, Hebrew) */
 double tw_text_h(const char *s, double w, double size, int flags);

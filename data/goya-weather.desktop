@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Weather
+Name[ar]=الطقس
 Comment=Forecast from Open-Meteo
 Exec=goya-weather
 Icon=weather-few-clouds

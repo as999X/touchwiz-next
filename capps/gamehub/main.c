@@ -128,7 +128,22 @@ static cairo_surface_t *jar_icon(const char *jar) {
 static int loading = -1; static double loading_t0;
 static void run_work(void *d) { if (system((char *)d)) {} }
 static void run_done(void *d) { free(d); loading = -1; tw_redraw(); }
-static void tick_loading(void *d) { if (loading >= 0) { if (tw_now() - loading_t0 > 30000) loading = -1; tw_redraw(); tw_timer(120, false, tick_loading, NULL); } }
+/* alpha6f: the emulators and Java are not in the image (smaller download): installed the first time a game is opened */
+static int getting = -1; static int get_rc;
+static void get_work(void *d) { get_rc = system((char *)d); }
+static void play(int i);
+static void get_done(void *d) {
+	free(d); int i = getting; getting = -1; loading = -1;
+	if (get_rc == 0 && i >= 0) play(i);
+	else { snprintf(err_msg, sizeof err_msg, "The emulator could not be downloaded. Connect to Wi-Fi and try again (log: /var/log/tabwiz-ondemand.log)."); err_open = true; }
+	tw_redraw();
+}
+static bool need_get(int sys, const char **what) {
+	if (access("/usr/bin/retroarch", X_OK)) { *what = "emulators"; return true; }
+	if (!strcmp(SYS[sys].dir, "J2ME") && access("/usr/bin/java", X_OK)) { *what = "j2me"; return true; }
+	return false;
+}
+static void tick_loading(void *d) { if (loading >= 0) { if (getting < 0 && tw_now() - loading_t0 > 30000) loading = -1; tw_redraw(); tw_timer(120, false, tick_loading, NULL); } }
 static void loading_draw(cairo_t *cr, int w, int h) {
 	if (loading < 0 || loading >= NG) return;
 	game *g = &G[loading];
@@ -139,7 +154,7 @@ static void loading_draw(cairo_t *cr, int w, int h) {
 	tw_text(cr, g->title, tw_r(20, y + d + 18, w - 40, 30), 22, 0xffffff, TW_CENTER | TW_BOLD);
 	tw_text(cr, SYS[g->sys].name, tw_r(20, y + d + 50, w - 40, 22), 15, 0x9a9a9a, TW_CENTER);
 	tw_spinner(cr, w / 2.0, y + d + 104, 34);
-	tw_text(cr, "Loading...", tw_r(20, y + d + 130, w - 40, 22), 14, 0x9a9a9a, TW_CENTER);
+	tw_text(cr, getting >= 0 ? "Downloading the emulator (first time only)..." : "Loading...", tw_r(20, y + d + 130, w - 40, 22), 14, 0x9a9a9a, TW_CENTER);
 }
 static void play(int i) {
 	game *g = &G[i];
@@ -150,6 +165,13 @@ static void play(int i) {
 		loading = i; loading_t0 = tw_now(); tw_timer(120, false, tick_loading, NULL);
 		tw_thread(run_work, run_done, strdup(cmd)); return;
 	}
+	const char *what;
+	if (getting < 0 && need_get(g->sys, &what) && !access("/usr/local/sbin/tabwiz-ondemand", X_OK)) {
+		char *cmd = malloc(160); snprintf(cmd, 160, "sudo -n /usr/local/sbin/tabwiz-ondemand %s >/dev/null 2>&1", what);
+		getting = i; loading = i; loading_t0 = tw_now(); tw_timer(120, false, tick_loading, NULL);
+		tw_thread(get_work, get_done, cmd); return;
+	}
+	core = core_path(g->sys);
 	if (!core || access("/usr/bin/retroarch", X_OK)) {
 		snprintf(err_msg, sizeof err_msg, "The %s emulator is not installed. Run the TouchWiz Next installer again, or on the tablet: sudo tabwiz-emulators (PSP: sudo tabwiz-emulators --psp).", SYS[g->sys].name);
 		err_open = true; return;

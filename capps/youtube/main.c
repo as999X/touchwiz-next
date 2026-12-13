@@ -379,6 +379,7 @@ static void media_action(const char *a) {
 	else if (!strcmp(a, "Previous") && back_n > 0) on_back();
 }
 static void media_update(void) {
+	tw_media_poll();
 	static int last_st = -1; static char last_t[300]; static bool last_n, last_p, have_pic;
 	int st = vid && tw_video_started(vid) ? (tw_video_playing(vid) ? 1 : 2) : 0;
 	bool n = info.related.n > 0, p = back_n > 0, newt = strcmp(last_t, cur_title);
@@ -390,6 +391,8 @@ static void media_update(void) {
 	if (!st && !vid) tw_media_clear(); else tw_media_set(cur_title, cur_author, pic, st ? st : 2, p, n, media_action);
 	if (pic) cairo_surface_destroy(pic);
 }
+
+static void media_tick(void *ud) { (void)ud; media_update(); }
 
 /* ------------------------------------------------------------------ drawing: player */
 static void player(cairo_t *cr, tw_rect r) {
@@ -623,6 +626,7 @@ int main(int argc, char **argv) {
 	char id[16];
 	if (argc > 2 && !strcmp(argv[1], "--play") && id_from_url(argv[2], id)) { play_only = true; open_video(id, "", "", 0, false); }
 	else load_feed("trending", NULL, false);
+	tw_timer(500, true, media_tick, NULL);   /* behind the lock screen no frame is drawn: keep its music card live */
 	tw_run(frame);
 	stop_video();
 	return 0;

@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=S Planner
+Name[ar]=S Planner
 Comment=Calendar and events
 Exec=goya-calendar
 Icon=goya-calendar

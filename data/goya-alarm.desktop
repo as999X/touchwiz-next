@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Alarm
+Name[ar]=المنبه
 Comment=Alarms
 Exec=goya-alarm
 Icon=goya-alarm

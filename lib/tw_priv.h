@@ -2,10 +2,10 @@
 #pragma once
 #include "tw.h"
 #include <locale.h>
+#include "tw_aosp_scroll.h"
 
 #define TW_SLOP 14.0            /* finger travel (px) before a touch becomes a drag, same as the desktop */
 
-struct tw_vs { double x, y, t; };
 struct tw_blk { tw_rect r; int depth; };
 
 struct tw_state {
@@ -14,7 +14,7 @@ struct tw_state {
 	bool down, pressed, released, cancelled, moved_frame, slop_out, lp_fired;
 	double x, y, px, py, prev_x, prev_y, press_t, release_t;
 	double hover_x, hover_y, wheel, wheel_x, wheel_y;
-	struct tw_vs vel[8]; int vel_n;
+	struct aosp_vt vt;          /* Android 4 VelocityTracker of the current touch */
 	int active;             /* widget that owns the current press */
 	int pend;               /* topmost widget under a new press (becomes active after the frame) */
 	int captured;           /* scroll area that took the finger */
@@ -40,3 +40,7 @@ uint32_t tw__fgcolor(void);            /* the text colour of the look now */
 uint32_t tw__map(uint32_t c);
 const char *tw__font(void);
 void tw__theme_tick(void);
+
+extern bool tw__rtl;
+void tw__i18n_init(const char *app_id);
+extern int tw__unflipped;

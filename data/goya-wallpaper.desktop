@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Set wallpaper
+Name[ar]=تعيين الخلفية
 Exec=goya-wallpaper
 Icon=goya-wallpaper
 NoDisplay=true

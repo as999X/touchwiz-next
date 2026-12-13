@@ -1,0 +1,348 @@
+# TouchWiz Next - Arabic. English text <TAB> Arabic text. A line that is missing stays in English.
+# Add lines freely: the apps read this file when they start (Settings > Language and input > العربية).
+Settings	الإعدادات
+Apps	التطبيقات
+Widgets	الأدوات
+Search	بحث
+Done	تم
+Cancel	إلغاء
+OK	موافق
+Next	التالي
+Previous	السابق
+Back	رجوع
+Close	إغلاق
+Open	فتح
+Edit	تعديل
+Remove	إزالة
+Delete	حذف
+Clear	مسح
+Reset	إعادة الضبط
+Install	تثبيت
+Uninstall	إلغاء التثبيت
+Update all	تحديث الكل
+Paste	لصق
+Share	مشاركة
+Confirm	تأكيد
+Skip	تخطي
+Start	بدء
+Finish	إنهاء
+Welcome	مرحباً
+Loading...	جارٍ التحميل...
+Starting...	جارٍ البدء...
+Scanning...	جارٍ البحث...
+Reading...	جارٍ القراءة...
+Counting...	جارٍ الحساب...
+Unknown error	خطأ غير معروف
+Not available on TouchWiz Next	غير متاح في TouchWiz Next
+# the system bar, the panel, the shell
+Not connected	غير متصل
+Charging	جارٍ الشحن
+Battery low - connect the charger	البطارية منخفضة - صِل الشاحن
+Bluetooth	بلوتوث
+Sound	الصوت
+Screen rotation	تدوير الشاشة
+Screen\nrotation	تدوير\nالشاشة
+Keyboard	لوحة المفاتيح
+Mute	كتم
+Notifications	الإشعارات
+No notifications	لا توجد إشعارات
+Landscape	أفقي
+Portrait	عمودي
+Hide keyboard	إخفاء لوحة المفاتيح
+Power off	إيقاف التشغيل
+Restart	إعادة التشغيل
+Log out	تسجيل الخروج
+Airplane mode	وضع الطيران
+Silent mode	الوضع الصامت
+Device options	خيارات الجهاز
+Airplane mode is ON	وضع الطيران مُشغَّل
+Airplane mode is OFF	وضع الطيران متوقف
+Airplane mode is on	وضع الطيران مُشغَّل
+Airplane mode is off	وضع الطيران متوقف
+Sound is OFF	الصوت متوقف
+Sound is ON	الصوت مُشغَّل
+Apps and widgets	التطبيقات والأدوات
+Set wallpaper	تعيين الخلفية
+Lock screen	شاشة القفل
+Downloaded apps	التطبيقات التي تم تنزيلها
+View type	نوع العرض
+Share app	مشاركة التطبيق
+Hide applications	إخفاء التطبيقات
+Show hidden applications	إظهار التطبيقات المخفية
+Remove from Home screen	إزالة من الشاشة الرئيسية
+Removed from Home screen	تمت الإزالة من الشاشة الرئيسية
+Resize	تغيير الحجم
+Home screen	الشاشة الرئيسية
+Shortcut	اختصار
+Full screen	ملء الشاشة
+Pop-up	نافذة منبثقة
+Close all	إغلاق الكل
+No recent apps	لا توجد تطبيقات حديثة
+Task manager	مدير المهام
+Remove all	إزالة الكل
+The app did not start	لم يبدأ التطبيق
+Memory	الذاكرة
+Cancelled	تم الإلغاء
+No room on the Home screen	لا توجد مساحة في الشاشة الرئيسية
+Touch and hold an app, then drag it to Uninstall	المس مع الاستمرار تطبيقاً ثم اسحبه إلى إلغاء التثبيت
+Touch and hold a widget to add it to the Home screen	المس مع الاستمرار أداةً لإضافتها إلى الشاشة الرئيسية
+Volume	مستوى الصوت
+Closing all applications	جارٍ إغلاق كل التطبيقات
+Ending all applications	جارٍ إنهاء كل التطبيقات
+Active applications	التطبيقات النشطة
+End all	إنهاء الكل
+End	إنهاء
+No applications running	لا توجد تطبيقات قيد التشغيل
+Apps you install from the Store appear here	التطبيقات التي تثبّتها من المتجر تظهر هنا
+No apps	لا توجد تطبيقات
+Photo frame	إطار الصور
+Weather & clock	الطقس والساعة
+Calendar	التقويم
+World clock	الساعة العالمية
+Videos	الفيديو
+Tap to add	انقر للإضافة
+Tap to add images	انقر لإضافة صور
+System monitor	مراقب النظام
+Partly cloudy	غائم جزئياً
+Cloudy	غائم
+Fog	ضباب
+Drizzle	رذاذ
+Rain	مطر
+Snow	ثلج
+Showers	زخات
+Snow showers	زخات ثلجية
+Thunderstorm	عاصفة رعدية
+Month	الشهر
+# lock screen
+Slide to unlock	اسحب لإلغاء القفل
+Swipe screen to unlock	اسحب الشاشة لإلغاء القفل
+Draw pattern to unlock	ارسم النقش لإلغاء القفل
+Sorry, try again	عذراً، حاول مرة أخرى
+Try again in %d seconds	حاول مرة أخرى بعد %d ثانية
+Tap again to restart	انقر مرة أخرى لإعادة التشغيل
+Tap again to power off	انقر مرة أخرى لإيقاف التشغيل
+Tap again to open	انقر مرة أخرى للفتح
+Notifications appear here	تظهر الإشعارات هنا
+New notification	إشعار جديد
+Contents hidden	المحتوى مخفي
+Clock and date	الساعة والتاريخ
+Analog clock	ساعة عقارب
+Weather	الطقس
+Date	التاريخ
+Battery	البطارية
+Add widget	إضافة أداة
+Add a widget	إضافة أداة
+Unlock effect	تأثير إلغاء القفل
+Wallpaper	الخلفية
+Clock style	نمط الساعة
+Lock screen wallpaper	خلفية شاشة القفل
+The session did not start	لم تبدأ الجلسة
+Open Weather once to choose the city	افتح الطقس مرة لاختيار المدينة
+# Settings
+Wireless and network	اللاسلكي والشبكات
+Device	الجهاز
+Display	الشاشة
+Navigation	التنقل
+Weather and clocks	الطقس والساعات
+TouchWiz look	مظهر TouchWiz
+Power saving	توفير الطاقة
+Storage	التخزين
+Application manager	مدير التطبيقات
+Personal	شخصي
+Language and input	اللغة والإدخال
+System	النظام
+Date and time	التاريخ والوقت
+About device	حول الجهاز
+No networks found	لم يتم العثور على شبكات
+Connecting to %s...	جارٍ الاتصال بـ %s...
+To see available networks, turn Wi-Fi on.	لعرض الشبكات المتاحة، شغّل Wi-Fi.
+Wi-Fi networks	شبكات Wi-Fi
+Scan	بحث
+Connected	متصل
+Weak	ضعيف
+Fair	مقبول
+Good	جيد
+Excellent	ممتاز
+Connect	اتصال
+Forget	نسيان
+Disconnect	قطع الاتصال
+Saved network	شبكة محفوظة
+Show password	إظهار كلمة المرور
+Tap a device to pair and connect it	انقر جهازاً لإقرانه والاتصال به
+No devices. Tap Scan.	لا توجد أجهزة. انقر بحث.
+Turn on Bluetooth	تشغيل البلوتوث
+Visible	مرئي
+Make the tablet visible to nearby devices	اجعل الجهاز مرئياً للأجهزة القريبة
+Bluetooth devices	أجهزة البلوتوث
+Paired	مقترن
+Not paired	غير مقترن
+Mute all sounds	كتم كل الأصوات
+Test sound	اختبار الصوت
+Play the notification sound	تشغيل صوت الإشعار
+System sounds	أصوات النظام
+Touch sounds	أصوات اللمس
+Screen lock sound	صوت قفل الشاشة
+Brightness	السطوع
+Dark mode	الوضع الداكن
+Off	إيقاف
+Scheduled	مجدول
+Screen	الشاشة
+Screen orientation	اتجاه الشاشة
+Screen timeout	مهلة الشاشة
+Use 24-hour format	استخدام تنسيق 24 ساعة
+Animations	الحركات
+Transition	الانتقال
+Animation speed	سرعة الحركة
+Gestures	الإيماءات
+Navigation gestures	إيماءات التنقل
+Closing animation	حركة الإغلاق
+Swipe	سحب
+Pattern	نقش
+Password	كلمة المرور
+Swipe  -  No security	سحب  -  بلا حماية
+Pattern  -  Medium security	نقش  -  حماية متوسطة
+PIN  -  Medium to high security	رمز PIN  -  حماية متوسطة إلى عالية
+Password  -  High security	كلمة المرور  -  حماية عالية
+Digits only	أرقام فقط
+Draw an unlock pattern	ارسم نقش إلغاء القفل
+Choose your PIN	اختر رمز PIN
+Choose your password	اختر كلمة المرور
+Wrong - try again	خطأ - حاول مرة أخرى
+Screen lock type	نوع قفل الشاشة
+Live wallpaper	خلفية متحركة
+Screen lock	قفل الشاشة
+Lock after the screen turns off	القفل بعد إيقاف الشاشة
+Owner information	معلومات المالك
+Text on the lock screen	نص على شاشة القفل
+Home screens	الشاشات الرئيسية
+Number of home screen pages	عدد صفحات الشاشة الرئيسية
+Reset home screen	إعادة ضبط الشاشة الرئيسية
+Restore the default widgets and shortcuts	استعادة الأدوات والاختصارات الافتراضية
+Reset the home screen layout?	إعادة ضبط تخطيط الشاشة الرئيسية؟
+The widgets and shortcuts go back to the start.	تعود الأدوات والاختصارات إلى وضعها الأول.
+Hide from the apps list	إخفاء من قائمة التطبيقات
+Every 30 minutes	كل 30 دقيقة
+Every hour	كل ساعة
+Every 3 hours	كل 3 ساعات
+Twice a day	مرتين يومياً
+Data source	مصدر البيانات
+Battery level	مستوى البطارية
+Power saving mode settings	إعدادات وضع توفير الطاقة
+Turn off Wi-Fi	إيقاف Wi-Fi
+Turn off Bluetooth	إيقاف البلوتوث
+Your folders	مجلداتك
+Cache size	حجم الذاكرة المؤقتة
+Clear cache	مسح الذاكرة المؤقتة
+Clear cache?	مسح الذاكرة المؤقتة؟
+Uninstall %s?	إلغاء تثبيت %s؟
+Package	الحزمة
+Version	الإصدار
+Installed size	الحجم المثبت
+Summary	الملخص
+Installed apps (tap to uninstall)	التطبيقات المثبتة (انقر لإلغاء التثبيت)
+Uninstalling...	جارٍ إلغاء التثبيت...
+App info	معلومات التطبيق
+Select language	اختر اللغة
+Input language	لغة الإدخال
+Input languages	لغات الإدخال
+Predictive text	النص التنبؤي
+Auto capitalisation	التكبير التلقائي
+Key-tap sound	صوت النقر على المفاتيح
+More settings	مزيد من الإعدادات
+Reset settings	إعادة ضبط الإعدادات
+Language	اللغة
+Keyboards and input methods	لوحات المفاتيح وطرق الإدخال
+Default	افتراضي
+Samsung keyboard	لوحة مفاتيح سامسونج
+Samsung keyboard settings	إعدادات لوحة مفاتيح سامسونج
+Speech	الكلام
+Voice search	البحث الصوتي
+Text-to-speech output	تحويل النص إلى كلام
+Pointer speed	سرعة المؤشر
+Size	الحجم
+Compression	الضغط
+Background apps	التطبيقات في الخلفية
+Warn me	نبّهني
+Limit (MB)	الحد (ميغابايت)
+Memory warning	تحذير الذاكرة
+Time zone	المنطقة الزمنية
+Select time zone	اختر المنطقة الزمنية
+Update everything	تحديث كل شيء
+Status	الحالة
+Model number	رقم الطراز
+System version	إصدار النظام
+Kernel version	إصدار النواة
+Build number	رقم البنية
+Processor	المعالج
+No settings found	لم يتم العثور على إعدادات
+Search settings	البحث في الإعدادات
+Arabic - right to left	العربية - من اليمين إلى اليسار
+# setup
+Wi-Fi setup	إعداد Wi-Fi
+Secured	محمية
+No Wi-Fi networks found	لم يتم العثور على شبكات Wi-Fi
+Refresh list	تحديث القائمة
+Search a city, e.g. Budapest	ابحث عن مدينة، مثل بغداد
+Desktops	بيئات سطح المكتب
+Always installed	مثبتة دائماً
+Other desktops	بيئات أخرى
+Installing desktops	جارٍ تثبيت بيئات سطح المكتب
+Preparing	جارٍ التحضير
+Device is set up and ready to use	تم إعداد الجهاز وهو جاهز للاستخدام
+Setup	الإعداد
+# store
+Samsung Apps	Samsung Apps
+Downloading	جارٍ التنزيل
+Installing	جارٍ التثبيت
+Checking for updates...	جارٍ البحث عن تحديثات...
+Reading the package lists...	جارٍ قراءة قوائم الحزم...
+Recommended for you	مقترح لك
+Hot	الأكثر رواجاً
+All packages	كل الحزم
+Nothing found.	لم يتم العثور على شيء.
+Installed from the Store	مثبتة من المتجر
+Everything is up to date.	كل شيء محدّث.
+Not available for this tablet	غير متاح لهذا الجهاز
+My apps	تطبيقاتي
+Categories	الفئات
+Updates	التحديثات
+Home	الرئيسية
+Games	الألعاب
+Communication	التواصل
+Internet	الإنترنت
+Multimedia	الوسائط المتعددة
+Office	المكتب
+Graphics	الرسوميات
+Education	التعليم
+Tools	الأدوات
+Heavy for this tablet: expect a slow start and high memory use.	ثقيل على هذا الجهاز: توقّع بدءاً بطيئاً واستهلاكاً عالياً للذاكرة.
+# common app words
+Music Player	مشغل الموسيقى
+My Files	ملفاتي
+Gallery	المعرض
+Camera	الكاميرا
+Calculator	الآلة الحاسبة
+Alarm	المنبه
+Memo	المذكرة
+Translate	الترجمة
+Themes	السمات
+Video player	مشغل الفيديو
+New	جديد
+Name	الاسم
+Folder	مجلد
+Copy	نسخ
+Move	نقل
+Rename	إعادة التسمية
+Details	التفاصيل
+Sort by	ترتيب حسب
+Select all	تحديد الكل
+Add	إضافة
+Save	حفظ
+Today	اليوم
+Tomorrow	غداً
+Repeat	تكرار
+Shuffle	ترتيب عشوائي
+Songs	الأغاني
+Albums	الألبومات
+Artists	الفنانون
+Playlists	قوائم التشغيل

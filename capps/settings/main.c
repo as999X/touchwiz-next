@@ -397,7 +397,7 @@ static void wallpapers(const char *key) {
 		if (WP[i].s) {
 			double iw = cairo_image_surface_get_width(WP[i].s), ih = cairo_image_surface_get_height(WP[i].s), k = fmax(r.w / iw, r.h / ih);
 			cairo_save(CR); cairo_rectangle(CR, r.x, r.y, r.w, r.h); cairo_clip(CR); cairo_translate(CR, r.x + (r.w - iw * k) / 2, r.y + (r.h - ih * k) / 2); cairo_scale(CR, k, k);
-			cairo_set_source_surface(CR, WP[i].s, 0, 0); cairo_paint(CR); cairo_restore(CR);
+			tw_unflip_surface(CR, WP[i].s); cairo_set_source_surface(CR, WP[i].s, 0, 0); cairo_paint(CR); cairo_restore(CR);
 		} else tw_fill_rect(CR, r, 0xdddddd);
 		if (!strcmp(curp, WP[i].path)) { cairo_set_source_rgb(CR, 0.2, 0.71, 0.9); cairo_set_line_width(CR, 4); cairo_rectangle(CR, r.x, r.y, r.w, r.h); cairo_stroke(CR); }
 		if (tw_held(id, r)) { cairo_set_source_rgba(CR, 0.2, 0.71, 0.9, 0.35); cairo_rectangle(CR, r.x, r.y, r.w, r.h); cairo_fill(CR); }
@@ -742,6 +742,30 @@ static void uninstall(const char *id, const char *name) {
 	char c[PATH_MAX * 2]; snprintf(c, sizeof c, "for f in '%s/.local/share/applications/%s.desktop' '/usr/local/share/applications/%s.desktop' '/usr/share/applications/%s.desktop'; do [ -f \"$f\" ] && { dpkg -S \"$f\" 2>/dev/null | head -1; break; }; done", HOME_, id, id, id);
 	run_bg(c, un_pkg_got);
 }
+/* App info (the home screen's edit bar: drop an app on "i"): its name, package, version, size; Open, Uninstall */
+static char ai_id[160], ai_name[160], ai_info[600];
+static void ai_got(char *o) { snprintf(ai_info, sizeof ai_info, "%s", o); free(o); }
+static void page_appinfo(void) {
+	info(ai_name, ai_id);
+	section("Package");
+	char *nl = ai_info; int k = 0;
+	const char *lbl[4] = { "Package", "Version", "Installed size", "Summary" };
+	while (nl && *nl && k < 4) { char *e = strchr(nl, '\n'); if (e) *e = 0; if (*nl) info(lbl[k], nl); if (e) *e = '\n'; nl = e ? e + 1 : NULL; k++; }
+	if (!ai_info[0]) info("Package", "Reading...");
+	else if (!strncmp(ai_info, "-", 1)) info("Package", "Part of TouchWiz Next or not installed from a package");
+	section("");
+	if (row("Open", NULL)) tw_spawn(tw_strdup_printf("gtk-launch '%s'", ai_id));
+	if (row("Uninstall", NULL)) uninstall(ai_id, ai_name);
+}
+static void appinfo_open(const char *id) {
+	snprintf(ai_id, sizeof ai_id, "%s", id); snprintf(ai_name, sizeof ai_name, "%s", id); ai_info[0] = 0;
+	if (napps < 0) apps_load();
+	for (int i = 0; i < napps; i++) if (!strcmp(APPS[i].id, id)) snprintf(ai_name, sizeof ai_name, "%s", APPS[i].name);
+	char c[PATH_MAX * 3]; snprintf(c, sizeof c, "p=''; for f in '%s/.local/share/applications/%s.desktop' '/usr/local/share/applications/%s.desktop' '/usr/share/applications/%s.desktop'; do "
+		"[ -f \"$f\" ] && { p=$(dpkg -S \"$f\" 2>/dev/null | head -1 | cut -d: -f1); break; }; done; "
+		"if [ -n \"$p\" ]; then dpkg-query -W -f='${Package}\\n${Version}\\n${Installed-Size} KB\\n${binary:Summary}\\n' \"$p\"; else echo -; fi", HOME_, id, id, id);
+	run_bg(c, ai_got);
+}
 static void page_apps(void) {
 	if (napps < 0) apps_load();
 	if (row("Samsung Apps", "Install, update and remove apps")) tw_spawn("goya-store");
@@ -793,8 +817,29 @@ static void page_samsung_kb(void) {
 	section("More settings");
 	if (row("Reset settings", "Back to English(UK)")) kb_reset();
 }
+/* the display language: ~/.config/goya/language; the session reads it at the next log in (LANG for every program,
+ * TABWIZ_LANG for TouchWiz Next's own apps; Arabic mirrors their layout) */
+static char lang_now[16];
+static void lang_logout(void) { tw_spawn("sh -c 'loginctl terminate-session \"$XDG_SESSION_ID\"'"); }
+static void lang_set(const char *code) {
+	char p[PATH_MAX]; snprintf(p, sizeof p, "%s/.config/goya", HOME_); mkdir(p, 0755);
+	snprintf(p, sizeof p, "%s/.config/goya/language", HOME_);
+	FILE *f = fopen(p, "w"); if (f) { fprintf(f, "%s\n", code); fclose(f); }
+	snprintf(lang_now, sizeof lang_now, "%s", code);
+	ask(!strcmp(code, "ar") ? "اللغة: العربية" : "Language: English",
+		!strcmp(code, "ar") ? "تُطبَّق اللغة بعد تسجيل الخروج والدخول من جديد." : "The language is used after you log out and in again.",
+		!strcmp(code, "ar") ? "تسجيل الخروج الآن" : "Log out now", lang_logout);
+}
 static void page_language(void) {
-	info("Language", "English (United States)");
+	if (!lang_now[0]) {
+		char p[PATH_MAX]; snprintf(p, sizeof p, "%s/.config/goya/language", HOME_);
+		FILE *f = fopen(p, "r"); if (f) { if (fgets(lang_now, sizeof lang_now, f)) lang_now[strcspn(lang_now, "\n")] = 0; fclose(f); }
+		if (!lang_now[0]) snprintf(lang_now, sizeof lang_now, "en");
+	}
+	section("Language");
+	bool en = strcmp(lang_now, "ar") != 0, ar = !en;
+	if (check_row("English", NULL, &en) && en) lang_set("en");
+	if (check_row("العربية", "Arabic - right to left", &ar) && ar) lang_set("ar");
 	section("Keyboards and input methods");
 	info("Default", "Samsung keyboard");
 	char n[200]; kb_langs_names(n, sizeof n);
@@ -914,7 +959,7 @@ static void page_about(void) {
 		double t = tw_now(); if (t - egg_t > 2000) egg_taps = 0; egg_t = t;
 		if (++egg_taps >= 3) { egg_taps = 0; tw_spawn("goya-easter"); }
 	}
-	info("Kernel version", kv); info("Build number", "TouchWiz Next 1.0 alpha 5"); info("Memory", mem); info("Processor", cpus);
+	info("Kernel version", kv); info("Build number", "TouchWiz Next 1.0 alpha 6"); info("Memory", mem); info("Processor", cpus);
 }
 
 /* ------------------------------------------------------------------ log out */
@@ -1140,6 +1185,8 @@ int main(int argc, char **argv) {
 		cur = cat_of("apps"); apps_load(); snprintf(un_id, sizeof un_id, "%s", argv[2]); snprintf(un_name, sizeof un_name, "%s", argv[2]);
 		for (int i = 0; i < napps; i++) if (!strcmp(APPS[i].id, argv[2])) snprintf(un_name, sizeof un_name, "%s", APPS[i].name);
 		tw_timer(300, false, start_uninstall, NULL);
+	} else if (argc > 2 && !strcmp(argv[1], "appinfo")) {
+		cur = cat_of("apps"); appinfo_open(argv[2]); sub_page = page_appinfo; snprintf(sub_title, sizeof sub_title, "App info");
 	} else if (!strcmp(first, "samsung-keyboard")) { cur = cat_of("language"); sub_page = page_samsung_kb; snprintf(sub_title, sizeof sub_title, "Samsung keyboard settings"); }
 	else for (int i = 0; i < NCATS; i++) if (CATS[i].key && !strcmp(CATS[i].key, first)) cur = i;
 	list_shown = argc < 2;

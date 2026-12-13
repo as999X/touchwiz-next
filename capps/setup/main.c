@@ -36,7 +36,7 @@ static void run(const char *cmd, void (*done)(char *)) { job *j = calloc(1, size
 /* ------------------------------------------------------------------ Wi-Fi (NetworkManager) */
 typedef struct { char ssid[100]; int sig; bool sec, used; } net;
 static net NETS[40]; static int nnets; static bool scanning, connecting, online_now; static char wifi_msg[200];
-static bool pw_open; static char pw[128]; static int pw_net = -1;
+static bool pw_open, pw_show; static char pw[128]; static int pw_net = -1;
 static void scan_done(char *o) {
 	nnets = 0; online_now = false;
 	for (char *l = strtok(o, "\n"); l && nnets < 40; l = strtok(NULL, "\n")) {
@@ -210,7 +210,7 @@ static void page_wifi(cairo_t *cr, int w, int h) {
 	for (int i = 0; i < nnets; i++) {
 		tw_rect r = tw_r(pr.x + 12, top + i * TW_ROW_H - sy, pr.w - 24, TW_ROW_H);
 		if (tw_row(tw_id("net", i), cr, r) && !connecting && !NETS[i].used) {
-			if (NETS[i].sec) { pw_open = true; pw_net = i; pw[0] = 0; tw_focus(tw_id("pw", 0)); } else connect_net(i, NULL);
+			if (NETS[i].sec) { pw_open = true; pw_show = false; pw_net = i; pw[0] = 0; tw_focus(tw_id("pw", 0)); } else connect_net(i, NULL);
 		}
 		tw_text(cr, NETS[i].ssid, tw_r(r.x + 8, r.y + 6, r.w - 90, 30), 19, 0xffffff, TW_MIDDLE);
 		tw_text(cr, NETS[i].used ? "Connected" : NETS[i].sec ? "Secured" : "Open", tw_r(r.x + 8, r.y + 34, r.w - 90, 24), 14, NETS[i].used ? 0x33b5e5 : MSG, TW_MIDDLE);
@@ -226,12 +226,14 @@ static void page_wifi(cairo_t *cr, int w, int h) {
 	if (wbtn(tw_id("scan", 0), cr, bbtn(w, h, 2), "Refresh list", 0, !scanning)) scan();
 	if (pw_open) {
 		tw_layer_push(tw_r(0, 0, w, h)); cairo_set_source_rgba(cr, 0, 0, 0, 0.55); cairo_paint(cr);
-		double dw = fmin(460, w - 30), dh = 220, dx = (w - dw) / 2, dy = fmax(10, h * 0.18);
+		double dw = fmin(460, w - 30), dh = 260, dx = (w - dw) / 2, dy = fmax(10, h * 0.18);
 		panel(cr, tw_r(dx, dy, dw, dh)); tw_fill_rect(cr, tw_r(dx + 4, dy + 4, dw - 8, dh - 8), 0xe0101820);
 		stext(cr, pw_net >= 0 ? NETS[pw_net].ssid : "", tw_r(dx + 20, dy, dw - 40, 56), 20, 0xffffff, TW_MIDDLE);
 		tw_fill_rect(cr, tw_r(dx + 4, dy + 56, dw - 8, 2), 0x33b5e5);
-		tw_entry_password();
+		if (!pw_show) tw_entry_password();
 		bool enter = tw_entry(tw_id("pw", 0), tw_r(dx + 20, dy + 74, dw - 40, 44), pw, sizeof pw, "Password", 17);
+		tw_check(tw_id("pwshow", 0), cr, tw_r(dx + 14, dy + 124, 40, 40), &pw_show);   /* as in Settings: Show password */
+		tw_text(cr, "Show password", tw_r(dx + 56, dy + 124, dw - 76, 40), 16, 0xffffff, TW_MIDDLE);
 		bool cancel = wbtn(tw_id("pwc", 0), cr, tw_r(dx + 16, dy + dh - 56, dw / 2 - 24, 40), "Cancel", 0, true);
 		bool ok = wbtn(tw_id("pwo", 0), cr, tw_r(dx + dw / 2 + 8, dy + dh - 56, dw / 2 - 24, 40), "Connect", 0, pw[0]);
 		tw_layer_pop();

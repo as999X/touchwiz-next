@@ -108,13 +108,22 @@ void tw_thread(void (*work)(void *), void (*done)(void *), void *ud) {
 /* ------------------------------------------------------------------ input queue */
 enum { EV_DOWN, EV_MOVE, EV_UP, EV_CANCEL };
 #define QN 256
-static struct iev { int type; double x, y, t; } iq[QN];
+/* t: when we read it (long-press timing); et: the compositor's time of the touch itself (ms). The fling speed uses et:
+ * on the slow tablet the events wait in the socket while a frame is drawn and arrive together, so the reading time
+ * says nothing about how fast the finger moved (the flick came out as zero or as the cap) */
+static struct iev { int type; double x, y, t, et; } iq[QN];
 static int iq_n;
-static void iq_push(int type, double x, double y) {
+static double et_base = -1;
+static void iq_push_t(int type, double x, double y, uint32_t et) {
+	if (tw__rtl) x = W.w - x;
 	if (iq_n == QN) memmove(iq, iq + 1, sizeof iq[0] * --iq_n);
-	iq[iq_n++] = (struct iev){ type, x, y, tw_now() };
+	double now = tw_now();
+	if (et_base < 0 || fabs(now - (et + et_base)) > 2000) et_base = now - et;   /* map the compositor's clock to ours */
+	iq[iq_n++] = (struct iev){ type, x, y, now, et + et_base };
 	tw_redraw();
 }
+static uint32_t now_u32(void) { return (uint32_t)(tw_now() - (et_base < 0 ? 0 : et_base)); }
+static void iq_push(int type, double x, double y) { iq_push_t(type, x, y, et_base < 0 ? (uint32_t)0 : now_u32()); }
 static int touch_id = -1;
 
 /* pointer (mouse) */
@@ -122,17 +131,17 @@ static double px, py; static bool pdown;
 static void p_enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) { px = wl_fixed_to_double(x); py = wl_fixed_to_double(y); W.serial = s; }
 static void p_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf) { if (pdown) { pdown = false; iq_push(EV_CANCEL, px, py); } }
 static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
-	px = wl_fixed_to_double(x); py = wl_fixed_to_double(y); T.hover_x = px; T.hover_y = py;
-	if (pdown) iq_push(EV_MOVE, px, py);
+	px = wl_fixed_to_double(x); py = wl_fixed_to_double(y); T.hover_x = tw__rtl ? W.w - px : px; T.hover_y = py;
+	if (pdown) iq_push_t(EV_MOVE, px, py, t);
 }
 static void p_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st) {
 	W.serial = s;
 	if (b != 0x110) return;   /* BTN_LEFT */
-	if (st == WL_POINTER_BUTTON_STATE_PRESSED) { pdown = true; iq_push(EV_DOWN, px, py); }
-	else if (pdown) { pdown = false; iq_push(EV_UP, px, py); }
+	if (st == WL_POINTER_BUTTON_STATE_PRESSED) { pdown = true; iq_push_t(EV_DOWN, px, py, t); }
+	else if (pdown) { pdown = false; iq_push_t(EV_UP, px, py, t); }
 }
 static void p_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
-	if (axis == 0) { T.wheel += wl_fixed_to_double(v); T.wheel_x = px; T.wheel_y = py; tw_redraw(); }
+	if (axis == 0) { T.wheel += wl_fixed_to_double(v); T.wheel_x = tw__rtl ? W.w - px : px; T.wheel_y = py; tw_redraw(); }
 }
 static void p_frame(void *d, struct wl_pointer *p) {}
 static void p_src(void *d, struct wl_pointer *p, uint32_t s) {}
@@ -145,16 +154,16 @@ static double tx, ty;
 static void t_down(void *d, struct wl_touch *t, uint32_t s, uint32_t time, struct wl_surface *sf, int32_t id, wl_fixed_t x, wl_fixed_t y) {
 	W.serial = s;
 	if (touch_id >= 0) return;
-	touch_id = id; tx = wl_fixed_to_double(x); ty = wl_fixed_to_double(y); iq_push(EV_DOWN, tx, ty);
+	touch_id = id; tx = wl_fixed_to_double(x); ty = wl_fixed_to_double(y); iq_push_t(EV_DOWN, tx, ty, time);
 }
 static void t_up(void *d, struct wl_touch *t, uint32_t s, uint32_t time, int32_t id) {
 	W.serial = s;
 	if (id != touch_id) return;
-	touch_id = -1; iq_push(EV_UP, tx, ty);
+	touch_id = -1; iq_push_t(EV_UP, tx, ty, time);
 }
 static void t_motion(void *d, struct wl_touch *t, uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y) {
 	if (id != touch_id) return;
-	tx = wl_fixed_to_double(x); ty = wl_fixed_to_double(y); iq_push(EV_MOVE, tx, ty);
+	tx = wl_fixed_to_double(x); ty = wl_fixed_to_double(y); iq_push_t(EV_MOVE, tx, ty, time);
 }
 static void t_frame(void *d, struct wl_touch *t) {}
 static void t_cancel(void *d, struct wl_touch *t) { if (touch_id >= 0) { touch_id = -1; iq_push(EV_CANCEL, tx, ty); } }
@@ -398,14 +407,14 @@ static void input_begin(void) {
 			if (T.pressed || T.down) break;
 			if (used > 0) break;       /* a new press starts its own frame */
 			T.down = true; T.pressed = true; T.px = T.x = T.prev_x = e->x; T.py = T.y = T.prev_y = e->y; T.press_t = e->t;
-			T.slop_out = false; T.active = 0; T.pend = 0; T.captured = 0; T.lp_fired = false; T.vel_n = 0;
+			T.slop_out = false; T.active = 0; T.pend = 0; T.captured = 0; T.lp_fired = false; aosp_vt_clear(&T.vt); aosp_vt_add(&T.vt, e->et, (float)e->x, (float)e->y);
 			used++; break;             /* the release comes in the next frame, after the widgets saw the press */
 		} else if (e->type == EV_MOVE) {
 			T.x = e->x; T.y = e->y; T.moved_frame = true;
 			if (fabs(T.x - T.px) > TW_SLOP || fabs(T.y - T.py) > TW_SLOP) T.slop_out = true;
-			T.vel[T.vel_n % 8] = (struct tw_vs){ e->x, e->y, e->t }; T.vel_n++;
+			aosp_vt_add(&T.vt, e->et, (float)e->x, (float)e->y);
 		} else {
-			T.x = e->x; T.y = e->y; T.down = false; T.released = true; T.cancelled = e->type == EV_CANCEL; T.release_t = e->t;
+			T.x = e->x; T.y = e->y; T.down = false; T.released = true; T.cancelled = e->type == EV_CANCEL; T.release_t = e->et;
 			used++; break;
 		}
 	}
@@ -430,6 +439,7 @@ static void draw(void) {
 	tw__theme_tick();
 	cairo_t *cr = cairo_create(b->cs);
 	extern cairo_t *tw__cr; tw__cr = cr;
+	if (tw__rtl) { cairo_translate(cr, W.w, 0); cairo_scale(cr, -1, 1); }   /* right to left: the layout turns */
 	W.frame(cr, W.w, W.h);
 	tw__cr = NULL;
 	cairo_destroy(cr);
@@ -451,6 +461,7 @@ bool tw_init(int argc, char **argv, const char *app_id, const char *title) {
 	setlocale_utf8();
 	W.app_id = strdup(app_id); W.title = strdup(title);
 	T.app = W.app_id;
+	tw__i18n_init(app_id);
 	W.dpy = wl_display_connect(NULL);
 	if (!W.dpy) { fprintf(stderr, "%s: no Wayland display\n", app_id); return false; }
 	W.xctx = xkb_context_new(0);

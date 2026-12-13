@@ -249,7 +249,7 @@ static void card(cairo_t *cr, int i, tw_rect r) {
 	if (it->thumb) {
 		double iw = cairo_image_surface_get_width(it->thumb), ih = cairo_image_surface_get_height(it->thumb), k = fmin((r.w - 12) / iw, (r.h - 52) / ih);
 		cairo_save(cr); cairo_translate(cr, r.x + 6 + (r.w - 12 - iw * k) / 2, r.y + 6 + (r.h - 52 - ih * k) / 2); cairo_scale(cr, k, k);
-		cairo_set_source_surface(cr, it->thumb, 0, 0); cairo_paint(cr); cairo_restore(cr);
+		tw_unflip_surface(cr, it->thumb); cairo_set_source_surface(cr, it->thumb, 0, 0); cairo_paint(cr); cairo_restore(cr);
 	} else if (it->tstate == 1) tw_spinner(cr, r.x + r.w / 2, r.y + (r.h - 46) / 2, 28);
 	tw_text(cr, it->name, tw_r(r.x + 8, r.y + r.h - 44, r.w - 16, 22), 15, 0x1e1e1e, 0);
 	char t[80]; snprintf(t, sizeof t, "%ld downloads  -  %.0f%%", it->downloads, it->score);
@@ -340,7 +340,7 @@ static void frame(cairo_t *cr, int w, int h) {
 		double ih = ph - 210;
 		tw_fill_rect(cr, tw_r(px + 16, py + 62, pw - 32, ih), 0xe4e4e4);
 		if (it->thumb) { double iw = cairo_image_surface_get_width(it->thumb), ihh = cairo_image_surface_get_height(it->thumb), k = fmin((pw - 32) / iw, ih / ihh);
-			cairo_save(cr); cairo_translate(cr, px + 16 + (pw - 32 - iw * k) / 2, py + 62 + (ih - ihh * k) / 2); cairo_scale(cr, k, k); cairo_set_source_surface(cr, it->thumb, 0, 0); cairo_paint(cr); cairo_restore(cr); }
+			cairo_save(cr); cairo_translate(cr, px + 16 + (pw - 32 - iw * k) / 2, py + 62 + (ih - ihh * k) / 2); cairo_scale(cr, k, k); tw_unflip_surface(cr, it->thumb); cairo_set_source_surface(cr, it->thumb, 0, 0); cairo_paint(cr); cairo_restore(cr); }
 		char t[300]; snprintf(t, sizeof t, "by %s  -  %ld downloads  -  %s", it->by, it->downloads, it->file[0] ? it->file : "");
 		tw_text(cr, t, tw_r(px + 18, py + 70 + ih, pw - 36, 20), 13, 0x6d6d6d, 0);
 		tw_text(cr, it->desc, tw_r(px + 18, py + 94 + ih, pw - 36, 44), 13, 0x3a3a3a, TW_WRAP);

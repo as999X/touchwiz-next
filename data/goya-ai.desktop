@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=AI
+Name[ar]=الذكاء الاصطناعي
 Comment=ChatGPT, Claude and Gemini with your account
 Exec=goya-ai
 Icon=applications-internet

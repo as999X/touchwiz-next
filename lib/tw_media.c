@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <signal.h>
 
 static const char *XML =
 	"<node><interface name='org.mpris.MediaPlayer2'>"
@@ -100,6 +101,31 @@ static void *bus_thread(void *d) {
 	GMainLoop *loop = g_main_loop_new(M.ctx, FALSE); g_main_loop_run(loop);
 	return NULL;
 }
+/* the same state as a small file in the runtime folder, read by the desktop when the player is not on its bus (the
+ * lock screen's music card did not show on the tablet); the desktop's buttons come back in "<file>.cmd" */
+static char sfile[300];
+static void sfile_name(void) {
+	if (sfile[0]) return;
+	const char *rd = getenv("XDG_RUNTIME_DIR");
+	snprintf(sfile, sizeof sfile, "%s/tabwiz-media-%d", rd ? rd : "/tmp", (int)getpid());
+}
+static void sfile_gone(void) { if (sfile[0]) { unlink(sfile); char c[320]; snprintf(c, sizeof c, "%s.cmd", sfile); unlink(c); } }
+static void sfile_write(void) {   /* M.mx held */
+	sfile_name();
+	char tmp[320]; snprintf(tmp, sizeof tmp, "%s.new", sfile);
+	FILE *f = fopen(tmp, "w"); if (!f) return;
+	fprintf(f, "%d\n%s\n%s\n%s\n%s\n%s\n%d %d\n", M.state, M.title, M.artist, M.art, M.ident, M.desktop, M.prev, M.next);
+	fclose(f); rename(tmp, sfile);
+}
+void tw_media_poll(void) {   /* main thread: a button pressed on the lock screen or in the panel */
+	if (!sfile[0] || !M.cb) return;
+	char c[320]; snprintf(c, sizeof c, "%s.cmd", sfile);
+	FILE *f = fopen(c, "r"); if (!f) return;
+	char a[32] = ""; if (fgets(a, sizeof a, f)) a[strcspn(a, "\n")] = 0;
+	fclose(f); unlink(c);
+	static const char *acts[] = { "Next", "Previous", "Pause", "PlayPause", "Stop", "Play" };
+	for (size_t i = 0; i < sizeof acts / sizeof *acts; i++) if (!strcmp(a, acts[i])) { M.cb(acts[i]); tw_redraw(); }
+}
 void tw_media_set(const char *title, const char *artist, cairo_surface_t *art, int state, bool prev, bool next, void (*cb)(const char *action)) {
 	pthread_mutex_lock(&M.mx);
 	if (!M.started) {
@@ -107,6 +133,7 @@ void tw_media_set(const char *title, const char *artist, cairo_surface_t *art, i
 		snprintf(M.desktop, sizeof M.desktop, "%s", tw_app_id());
 		snprintf(M.ident, sizeof M.ident, "%s", tw_app_title());
 		pthread_t t; pthread_create(&t, NULL, bus_thread, NULL); pthread_detach(t);
+		atexit(sfile_gone);
 	}
 	bool newtrack = strcmp(M.title, title ? title : "");
 	snprintf(M.title, sizeof M.title, "%s", title ? title : ""); snprintf(M.artist, sizeof M.artist, "%s", artist ? artist : "");
@@ -117,11 +144,12 @@ void tw_media_set(const char *title, const char *artist, cairo_surface_t *art, i
 		cairo_surface_write_to_png(art, M.art);
 	} else if (newtrack) M.art[0] = 0;
 	M.state = state; M.prev = prev; M.next = next; M.cb = cb;
+	sfile_write();
 	pthread_mutex_unlock(&M.mx);
 	g_main_context_invoke(M.ctx, emit, NULL);
 }
 void tw_media_clear(void) {
 	if (!M.started) return;
-	pthread_mutex_lock(&M.mx); M.state = 0; M.title[0] = 0; M.artist[0] = 0; M.art[0] = 0; pthread_mutex_unlock(&M.mx);
+	pthread_mutex_lock(&M.mx); M.state = 0; M.title[0] = 0; M.artist[0] = 0; M.art[0] = 0; sfile_gone(); pthread_mutex_unlock(&M.mx);
 	g_main_context_invoke(M.ctx, emit, NULL);
 }

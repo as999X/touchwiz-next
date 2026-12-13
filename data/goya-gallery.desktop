@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Gallery
+Name[ar]=المعرض
 Comment=Pictures and videos
 Exec=goya-gallery %f
 Icon=goya-gallery

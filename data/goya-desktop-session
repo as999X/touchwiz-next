@@ -9,11 +9,23 @@ export GSK_RENDERER=cairo _JAVA_AWT_WM_NONREPARENTING=1 XCURSOR_SIZE=24
 # text fields talk to Goya's own Samsung keyboard (text-input-v3); an IBus/Fcitx setting from the image would hide it
 export GTK_IM_MODULE=wayland; unset QT_IM_MODULE XMODIFIERS
 mkdir -p "$HOME/.cache"
+# the display language (Settings > Language and input): every program gets LANG, TouchWiz Next's own apps
+# TABWIZ_LANG (their translation file and, for Arabic, the mirrored layout)
+L=$(head -n1 "$HOME/.config/goya/language" 2>/dev/null)
+case "$L" in
+ar) export TABWIZ_LANG=ar LANGUAGE=ar:en
+    if locale -a 2>/dev/null | grep -qi '^ar_IQ.utf'; then export LANG=ar_IQ.UTF-8; else export LANG=C.UTF-8; fi ;;
+en|"") export TABWIZ_LANG=en ;;
+*) export TABWIZ_LANG="$L" LANGUAGE="$L:en" ;;
+esac
 # GTK: a finger may move a little during a tap (lists that scroll took small moves for drags)
 mkdir -p "$HOME/.config/gtk-3.0"; S3="$HOME/.config/gtk-3.0/settings.ini"
 grep -q '^\[Settings\]' "$S3" 2>/dev/null || printf '[Settings]\n' >> "$S3"
 grep -q '^gtk-dnd-drag-threshold' "$S3" || sed -i '/^\[Settings\]/a gtk-dnd-drag-threshold=24' "$S3"
 grep -q '^gtk-enable-animations' "$S3" || sed -i '/^\[Settings\]/a gtk-enable-animations=false' "$S3"
 /usr/local/bin/goya-samsung-keyboard >/dev/null 2>&1 || true      # the Samsung keyboard look for squeekboard (osk=squeekboard only)
+# the sound server starts now, not at the first sound: socket activation on this slow processor took seconds and the
+# first sounds were lost (it worked in the setup screen because its music had started it already)
+systemctl --user start pipewire.service pipewire-pulse.service wireplumber.service >/dev/null 2>&1 &
 [ -f "$HOME/.cache/goya-desktop.log" ] && mv -f "$HOME/.cache/goya-desktop.log" "$HOME/.cache/goya-desktop.old.log"
 exec /usr/local/bin/goya-session wayland /usr/local/bin/goya-desktop > "$HOME/.cache/goya-desktop.log" 2>&1

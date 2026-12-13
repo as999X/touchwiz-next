@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Power off
-Comment=TabWizDE: Power off (also when Phosh's own menu does not offer it)
-Icon=system-shutdown
-Exec=sh -c 'systemctl poweroff'
-Terminal=false
-OnlyShowIn=Phosh;GNOME;
-Categories=System;

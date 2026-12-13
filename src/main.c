@@ -574,6 +574,7 @@ static int greeter_go(void *d) {
 int main(int argc, char **argv) {
 	wlr_log_init(WLR_INFO, NULL);
 	goya_dbg = getenv("GOYA_DEBUG") != NULL;
+	tw__i18n_init("goya-desktop");          /* the language of the shell's own words (status bar, panel, lock screen) */
 	signal(SIGPIPE, SIG_IGN);
 	{ sigset_t ss; sigemptyset(&ss); sigaddset(&ss, SIGHUP); sigprocmask(SIG_BLOCK, &ss, NULL); }  /* before any thread */
 	for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--greeter")) G.greeter = true;

@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Translate
+Name[ar]=الترجمة
 Comment=Translate text and hear it at any speed (1-100 %)
 Exec=goya-translate
 Icon=accessories-dictionary

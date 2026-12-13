@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Internet
+Name[ar]=الإنترنت
 Comment=Browse the web
 Exec=goya-browser %u
 Icon=goya-browser

@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=AllShare Play
+Name[ar]=AllShare Play
 Comment=Show the screen or an app on a TV browser
 Exec=goya-allshare
 Icon=goya-allshare

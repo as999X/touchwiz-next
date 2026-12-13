@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Game Hub
+Name[ar]=Game Hub
 Comment=Play your games (RetroArch)
 Exec=goya-gamehub
 Icon=goya-gamehub

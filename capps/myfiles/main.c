@@ -371,7 +371,7 @@ static void ow_dialog(cairo_t *cr, int w, int h) {
 		}
 		cairo_surface_t *ic = app_icon(l->data);
 		if (ic) { double iw = cairo_image_surface_get_width(ic), ih = cairo_image_surface_get_height(ic), k = fmin(44 / iw, 44 / ih);
-			cairo_save(cr); cairo_translate(cr, ir.x + 18, ir.y + (rh - ih * k) / 2); cairo_scale(cr, k, k); cairo_set_source_surface(cr, ic, 0, 0); cairo_paint(cr); cairo_restore(cr); }
+			cairo_save(cr); cairo_translate(cr, ir.x + 18, ir.y + (rh - ih * k) / 2); cairo_scale(cr, k, k); tw_unflip_surface(cr, ic); cairo_set_source_surface(cr, ic, 0, 0); cairo_paint(cr); cairo_restore(cr); }
 		tw_text(cr, g_app_info_get_name(l->data), tw_r(ir.x + 76, ir.y, ir.w - 90, rh), 18, FG, TW_MIDDLE);
 	}
 	tw_scroll_end(cr);
@@ -582,7 +582,7 @@ static void files_panel(cairo_t *cr, tw_rect r) {
 			tw_rect ir = tw_r(cr_.x + (cw - 96) / 2, cr_.y + 8, 96, 96);
 			if (E[i].thumb) {
 				double iw = cairo_image_surface_get_width(E[i].thumb), ih = cairo_image_surface_get_height(E[i].thumb);
-				cairo_save(cr); cairo_set_source_surface(cr, E[i].thumb, round(ir.x + (96 - iw) / 2), round(ir.y + (96 - ih) / 2)); cairo_paint(cr); cairo_restore(cr);
+				cairo_save(cr); tw_unflip(cr, round(ir.x + (96 - iw) / 2), iw); cairo_set_source_surface(cr, E[i].thumb, round(ir.x + (96 - iw) / 2), round(ir.y + (96 - ih) / 2)); cairo_paint(cr); cairo_restore(cr);
 			} else { want_thumb(&E[i]); ficon(cr, icon_for(&E[i], true), ir); }
 			tw_text(cr, E[i].name, tw_r(cr_.x + 4, cr_.y + 108, cw - 8, 36), 13, FG, TW_CENTER | TW_WRAP);
 		}
@@ -607,7 +607,7 @@ static void files_panel(cairo_t *cr, tw_rect r) {
 		}
 		if (E[i].thumb) {
 			cairo_save(cr); double k = 48.0 / fmax(cairo_image_surface_get_width(E[i].thumb), cairo_image_surface_get_height(E[i].thumb));
-			cairo_translate(cr, x, ir.y + 8); cairo_scale(cr, k, k); cairo_set_source_surface(cr, E[i].thumb, 0, 0); cairo_paint(cr); cairo_restore(cr);
+			cairo_translate(cr, x, ir.y + 8); cairo_scale(cr, k, k); tw_unflip_surface(cr, E[i].thumb); cairo_set_source_surface(cr, E[i].thumb, 0, 0); cairo_paint(cr); cairo_restore(cr);
 		} else { want_thumb(&E[i]); ficon(cr, icon_for(&E[i], false), tw_r(x, ir.y + 8, 48, 48)); }
 		x += 60;
 		tw_text(cr, E[i].name, tw_r(x, ir.y + 9, ir.w - x - 150, 24), 17, FG, 0);

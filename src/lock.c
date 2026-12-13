@@ -73,7 +73,7 @@ static int txt(cairo_t *cr, const char *font, const char *s, double size, double
 	char f[200]; snprintf(f, sizeof f, "%s %.1fpx", font, size);
 	PangoFontDescription *fd = pango_font_description_from_string(f);
 	pango_layout_set_font_description(ly, fd); pango_font_description_free(fd);
-	pango_layout_set_text(ly, s, -1);
+	pango_layout_set_text(ly, tw_tr(s), -1);
 	int tw, th; pango_layout_get_pixel_size(ly, &tw, &th);
 	double dx = align == 1 ? x - tw / 2.0 : align == 2 ? x - tw : x;
 	cairo_set_source_rgba(cr, 0, 0, 0, 0.5 * a); cairo_move_to(cr, dx + 1, y + 2); pango_cairo_show_layout(cr, ly);
@@ -132,7 +132,7 @@ static double text_w(const char *font, const char *s, double size) {
 	PangoLayout *ly = pango_cairo_create_layout(cr);
 	char f[200]; snprintf(f, sizeof f, "%s %.1fpx", font, size);
 	PangoFontDescription *fd = pango_font_description_from_string(f); pango_layout_set_font_description(ly, fd); pango_font_description_free(fd);
-	pango_layout_set_text(ly, s, -1); int tw, th; pango_layout_get_pixel_size(ly, &tw, &th);
+	pango_layout_set_text(ly, tw_tr(s), -1); int tw, th; pango_layout_get_pixel_size(ly, &tw, &th);
 	g_object_unref(ly); cairo_destroy(cr); cairo_surface_destroy(cs);
 	return tw;
 }
@@ -151,13 +151,13 @@ static double clk(cairo_t *cr, double x, double top, double D, bool draw) {
 	if (!ratio) {
 		PangoFontDescription *fd = pango_font_description_from_string("AndroidClock-Large, Roboto Light 100px");
 		pango_layout_set_font_description(ly, fd); pango_font_description_free(fd);
-		pango_layout_set_text(ly, "0", -1); PangoRectangle ink; pango_layout_get_pixel_extents(ly, &ink, NULL);
+		pango_layout_set_text(ly, tw_tr("0"), -1); PangoRectangle ink; pango_layout_get_pixel_extents(ly, &ink, NULL);
 		ratio = ink.height > 10 ? ink.height / 100.0 : 0.7;
 	}
 	const char *cf = cfg_get("lock_clock_font", "");
 	char f[300]; if (cf[0]) snprintf(f, sizeof f, "%s %.1fpx", cf, D / ratio); else snprintf(f, sizeof f, "AndroidClock-Large, Roboto Light %.1fpx", D / ratio);
 	PangoFontDescription *fd = pango_font_description_from_string(f); pango_layout_set_font_description(ly, fd); pango_font_description_free(fd);
-	pango_layout_set_text(ly, tp, -1);
+	pango_layout_set_text(ly, tw_tr(tp), -1);
 	PangoRectangle ink, lg; pango_layout_get_pixel_extents(ly, &ink, &lg);
 	double cw = ink.x + ink.width;
 	if (draw) {
@@ -336,7 +336,7 @@ static void slide_build(double cy) {
 		PangoLayout *ly = pango_cairo_create_layout(cr);
 		char f[200]; snprintf(f, sizeof f, "%s %.1fpx", FONT, fs);
 		PangoFontDescription *fd = pango_font_description_from_string(f); pango_layout_set_font_description(ly, fd); pango_font_description_free(fd);
-		pango_layout_set_text(ly, t, -1);
+		pango_layout_set_text(ly, tw_tr(t), -1);
 		double c0 = -0.25 * tw + (1.5 * tw) * k / (SH_N - 1), bw = tw * 0.22;
 		g = cairo_pattern_create_linear(c0 - bw, 0, c0 + bw, 0);
 		cairo_pattern_add_color_stop_rgba(g, 0, 1, 1, 1, 0.55); cairo_pattern_add_color_stop_rgba(g, 0.5, 1, 1, 1, 1); cairo_pattern_add_color_stop_rgba(g, 1, 1, 1, 1, 0.55);
@@ -468,10 +468,11 @@ static void padlock_apply(void) {
 }
 
 static void restack(void);
-static void txt_clip(cairo_t *cr, const char *t, double size, double x, double y, double w, double a) {   /* one line, "..." at the end */
+static void txt_clip(cairo_t *cr, const char *t, double size, double x, double y, double w, double a) {
+	t = tw_tr(t);   /* one line, "..." at the end */
 	PangoLayout *ly = pango_cairo_create_layout(cr); char f[200]; snprintf(f, sizeof f, "%s %.1fpx", FONT, size);
 	PangoFontDescription *fd = pango_font_description_from_string(f); pango_layout_set_font_description(ly, fd); pango_font_description_free(fd);
-	pango_layout_set_text(ly, t, -1); pango_layout_set_width(ly, (int)(w * PANGO_SCALE)); pango_layout_set_ellipsize(ly, PANGO_ELLIPSIZE_END);
+	pango_layout_set_text(ly, tw_tr(t), -1); pango_layout_set_width(ly, (int)(w * PANGO_SCALE)); pango_layout_set_ellipsize(ly, PANGO_ELLIPSIZE_END);
 	cairo_set_source_rgba(cr, 0, 0, 0, 0.35 * a); cairo_move_to(cr, x + 1, y + 1); pango_cairo_show_layout(cr, ly);
 	cairo_set_source_rgba(cr, 1, 1, 1, a); cairo_move_to(cr, x, y); pango_cairo_show_layout(cr, ly);
 	g_object_unref(ly);
@@ -610,7 +611,7 @@ static void shadow_txt(cairo_t *cr, const char *s, double size, double x, double
 	PangoLayout *ly = pango_cairo_create_layout(cr);
 	char f[200]; snprintf(f, sizeof f, "%s %s %.1fpx", FONT, bold ? "Bold" : "", size);
 	PangoFontDescription *fd = pango_font_description_from_string(f); pango_layout_set_font_description(ly, fd); pango_font_description_free(fd);
-	pango_layout_set_text(ly, s, -1); int tw, th; pango_layout_get_pixel_size(ly, &tw, &th);
+	pango_layout_set_text(ly, tw_tr(s), -1); int tw, th; pango_layout_get_pixel_size(ly, &tw, &th);
 	double ox = align == 1 ? x - tw / 2.0 : align == 2 ? x - tw : x;
 	cairo_set_source_rgba(cr, 0, 0, 0, 0.35); cairo_move_to(cr, ox + 1, y + 1); pango_cairo_show_layout(cr, ly);
 	set_rgb(cr, clock_rgb(), 1); cairo_move_to(cr, ox, y); pango_cairo_show_layout(cr, ly);
@@ -998,11 +999,11 @@ static void ed_draw(void) {
 		cairo_save(cr); cairo_set_source_rgb(cr, 0.2, 0.71, 0.9);
 		PangoLayout *ly = pango_cairo_create_layout(cr); char f[160]; snprintf(f, sizeof f, "%s %.1fpx", FONT, 19 * s);
 		PangoFontDescription *fd = pango_font_description_from_string(f); pango_layout_set_font_description(ly, fd); pango_font_description_free(fd);
-		pango_layout_set_text(ly, title, -1); cairo_move_to(cr, px + 18 * s, py + 16 * s); pango_cairo_show_layout(cr, ly);
+		pango_layout_set_text(ly, tw_tr(title), -1); cairo_move_to(cr, px + 18 * s, py + 16 * s); pango_cairo_show_layout(cr, ly);
 		for (int i = 0; i < nr; i++) {
 			double ry = py + 60 * s + i * rh;
 			if (i) { cairo_set_source_rgb(cr, 0.86, 0.86, 0.86); cairo_rectangle(cr, px + 12 * s, ry, pw - 24 * s, 1); cairo_fill(cr); }
-			cairo_set_source_rgb(cr, 0.12, 0.12, 0.12); pango_layout_set_text(ly, rows[i], -1); cairo_move_to(cr, px + 18 * s, ry + (rh - 17 * s * 1.3) / 2); pango_cairo_show_layout(cr, ly);
+			cairo_set_source_rgb(cr, 0.12, 0.12, 0.12); pango_layout_set_text(ly, tw_tr(rows[i]), -1); cairo_move_to(cr, px + 18 * s, ry + (rh - 17 * s * 1.3) / 2); pango_cairo_show_layout(cr, ly);
 			if (i == cur) { cairo_arc(cr, px + pw - 30 * s, ry + rh / 2, 9 * s, 0, 2 * M_PI); cairo_set_source_rgb(cr, 0.2, 0.71, 0.9); cairo_fill(cr); }
 			else if (E.pop != POP_ADD) { cairo_arc(cr, px + pw - 30 * s, ry + rh / 2, 9 * s, 0, 2 * M_PI); cairo_set_source_rgb(cr, 0.6, 0.6, 0.6); cairo_set_line_width(cr, 1.5 * s); cairo_stroke(cr); }
 			E.row[E.nrow++] = (struct wlr_box){ (int)px, (int)ry, (int)pw, (int)rh };
@@ -1025,7 +1026,7 @@ static void edit_begin(void) {
 }
 static void edit_end(bool save) {
 	if (!L.edit) return;
-	L.edit = false; E.pop = POP_NONE;
+	L.edit = false; E.pop = POP_NONE; E.drag = ED_NONE; E.sel = -1; E.press = -1;
 	if (save) wg_save();
 	else { wg_clear(); memcpy(WG, E.saved, sizeof WG); nwg = E.nsaved; wg_mode = E.saved_mode; for (int i = 0; i < nwg; i++) WG[i].sb = NULL; }
 	if (L.edsb) { wlr_scene_node_destroy(&L.edsb->node); L.edsb = NULL; }
@@ -1211,9 +1212,12 @@ static void draw_info(void) {
 	L.sc = put(L.sc, cs);
 	wlr_scene_node_set_position(&L.sc->node, (int)x0, (int)iy);
 	cairo_surface_destroy(cs);
-	if (!SL.built || fabs(SL.cy - hint_cy) > 1 || L.effect != EF_SLIDE) slide_build(hint_cy);
+	/* the slide bar sits in the middle of the screen (as on the tablet), not down at the hint */
+	double slide_cy = h / 2.0;
+	if (!SL.built || fabs(SL.cy - slide_cy) > 1 || L.effect != EF_SLIDE) slide_build(slide_cy);
 	if (L.effect == EF_RING ? !RG.built || fabs(RG.cy - fmin(hint_cy + 10 * s, G.H - (bar_on() ? BAR_H : 0) - RG.R - 6 * s)) > 1 : RG.built) ring_build(hint_cy);
-	if (nwg && E.drag == ED_NONE) wg_render_all();
+	/* (a drag left over from an edit that ended another way once kept the widgets from being drawn: they vanished) */
+	if (nwg && (!L.edit || E.drag == ED_NONE)) wg_render_all();
 	mc_draw();
 	restack();
 	draw_lbar();
@@ -1461,7 +1465,7 @@ static void ktxt(cairo_t *cr, const char *s, double size, double cx, double cy, 
 	PangoLayout *ly = pango_cairo_create_layout(cr);
 	char f[200]; snprintf(f, sizeof f, "%s %.1fpx", FONT, size);
 	PangoFontDescription *fd = pango_font_description_from_string(f); pango_layout_set_font_description(ly, fd); pango_font_description_free(fd);
-	pango_layout_set_text(ly, s, -1); int tw, th; pango_layout_get_pixel_size(ly, &tw, &th);
+	pango_layout_set_text(ly, tw_tr(s), -1); int tw, th; pango_layout_get_pixel_size(ly, &tw, &th);
 	cairo_set_source_rgb(cr, r, g, b); cairo_move_to(cr, cx - tw / 2.0, cy - th / 2.0); pango_cairo_show_layout(cr, ly); g_object_unref(ly);
 }
 /* a white firmware icon drawn in a colour (the photos show dark icons on the light keys) */
@@ -1643,6 +1647,7 @@ static void draw_lbar(void) {
 	cairo_surface_destroy(cs);
 	wlr_scene_node_set_position(&L.lbar->node, 0, G.H - BAR_H);
 }
+void lock_bar_update(void) { if (L.on && L.lbar) { draw_lbar(); schedule_frame(); } }
 static void unlock_go(void);
 static int sec_tick(void *d) {
 	L.wrong_flash = false; gr_msg[0] = 0; if (L.sec == 3) L.npat = 0;
@@ -1781,7 +1786,7 @@ void lock_relayout(void) {
 void lock_show(void) {
 	if ((cfg_get("lock_screen", "1")[0] == '0' && !G.greeter) || getenv("GOYA_SECOND") || getenv("GOYA_SETUP")) return;
 	if (L.edit) edit_end(true);
-	L.edit_after = false; SL.drag = false; SL.kx = 0;
+	L.edit_after = false; SL.drag = false; SL.kx = 0; E.drag = ED_NONE;
 	if (!L.on) sound_play("lock");
 	{ const char *e = cfg_get("lock_effect", "circle");   /* the Tab 2 has the circle lock */
 	  L.effect = !strcmp(e, "light") ? EF_LIGHT : !strcmp(e, "bubbles") ? EF_BUBBLES : !strcmp(e, "slide") ? EF_SLIDE : !strcmp(e, "ring") ? EF_RING : !strcmp(e, "padlock") ? EF_PADLOCK : EF_CIRCLE; }

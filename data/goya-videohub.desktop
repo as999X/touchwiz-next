@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Video Hub
+Name[ar]=Video Hub
 Comment=Free films (Internet Archive)
 Exec=goya-videohub
 Icon=goya-videohub

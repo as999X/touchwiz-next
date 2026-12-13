@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=My Files
+Name[ar]=ملفاتي
 Comment=Your files and folders
 Exec=goya-myfiles %U
 Icon=goya-myfiles

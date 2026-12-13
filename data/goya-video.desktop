@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Video player
+Name[ar]=مشغل الفيديو
 Comment=Play videos
 Exec=goya-video %f
 Icon=goya-video

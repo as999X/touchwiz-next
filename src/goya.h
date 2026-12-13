@@ -179,7 +179,9 @@ void lock_wake(void);
 bool lock_back(void);
 void lock_key(uint32_t sym, const char *utf8);   /* a hardware key while locked */
 void lock_greeter_start(void);                     /* goya-desktop --greeter: the login screen */
+void lock_bar_update(void);
 void ui_lock_bar(cairo_t *cr, int w, bool ime);   /* the system bar as the lock screen shows it */
+bool ui_power_open(void); void ui_power_close(void);
 bool ui_overlay_open(void);                  /* a shell panel / menu is open over the apps */
 void ui_launch_cmd(const char *cmd);         /* test hook */
 void ui_launch_id(const char *id);          /* open an app by desktop id (lock screen shortcuts) */
@@ -316,3 +318,8 @@ extern bool goya_dbg;
 #define DBG(...) do { if (goya_dbg) wlr_log(WLR_INFO, __VA_ARGS__); } while (0)
 
 #endif
+
+/* languages: lib/tw_i18n.c, built into the desktop too */
+const char *tw_tr(const char *english);
+const char *tw_lang(void);
+void tw__i18n_init(const char *app_id);

@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Photo editor
+Name[ar]=محرر الصور
 Comment=Edit pictures
 Exec=goya-photoeditor %f
 Icon=goya-photoeditor

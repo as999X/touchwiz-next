@@ -1,9 +1,0 @@
-// TabWizDE: the person at the tablet may suspend, restart and turn it off from any desktop without an
-// authentication agent (Phosh hides Suspend / Power off when logind says "challenge" and no agent answers)
-polkit.addRule(function(action, subject) {
-	if ((action.id == "org.freedesktop.login1.suspend" || action.id == "org.freedesktop.login1.suspend-multiple-sessions" ||
-	     action.id == "org.freedesktop.login1.reboot" || action.id == "org.freedesktop.login1.reboot-multiple-sessions" ||
-	     action.id == "org.freedesktop.login1.power-off" || action.id == "org.freedesktop.login1.power-off-multiple-sessions") &&
-	    subject.local && subject.active)
-		return polkit.Result.YES;
-});

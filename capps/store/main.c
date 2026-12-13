@@ -46,6 +46,7 @@ static const entry CAT[] = {
 	{ "mtpaint", "mtPaint", "Simple painting program.", "Graphics", false },
 	{ "tuxpaint", "Tux Paint", "Drawing program for children.", "Graphics", false },
 	{ "gimp", "GIMP", "Advanced photo editor (heavy).", "Graphics", true },
+	{ "krita", "Krita", "Digital painting with brushes and layers (heavy: small pictures on this tablet; Debian builds it for armhf).", "Graphics", true },
 	{ "aisleriot", "AisleRiot", "Solitaire and other card games.", "Games", false },
 	{ "gnome-mines", "Mines", "Classic minesweeper.", "Games", false },
 	{ "gnome-sudoku", "Sudoku", "Sudoku puzzles.", "Games", false },
@@ -107,30 +108,75 @@ static void refresh_status(const char **pk, int n) {   /* worker thread */
 
 /* ------------------------------------------------------------------ icons */
 static void ensure_icons(void) {   /* worker: unpack apt's AppStream icons once per apt update */
-	glob_t g; int r = glob("/var/lib/apt/lists/*dep11_icons-64x64.tar.gz", 0, NULL, &g);
-	if (r) { globfree(&g); r = glob("/var/lib/apt/lists/*Icons-64x64.tar.gz", 0, NULL, &g); }
+	/* apt keeps them as *_dep11_icons-64x64.tar (unpacked) or .tar.gz / .tar.xz, as configured: the old pattern
+	 * looked only for .tar.gz, so on the tablet most apps had no picture (netsurf, dillo...) */
+	glob_t g; int r = glob("/var/lib/apt/lists/*dep11_icons-64x64.tar*", 0, NULL, &g);
+	r = glob("/var/lib/apt/lists/*dep11_icons-128x128.tar*", r ? 0 : GLOB_APPEND, NULL, &g) && r;
+	if (r) { globfree(&g); r = glob("/var/lib/apt/lists/*Icons-64x64.tar*", 0, NULL, &g); }
 	if (r) { globfree(&g); return; }
 	time_t newest = 0; for (size_t i = 0; i < g.gl_pathc; i++) { struct stat s; if (!stat(g.gl_pathv[i], &s) && s.st_mtime > newest) newest = s.st_mtime; }
-	char stamp[PATH_MAX + 16]; snprintf(stamp, sizeof stamp, "%s/icons.stamp", cache_dir); struct stat s;
+	char stamp[PATH_MAX + 16]; snprintf(stamp, sizeof stamp, "%s/icons2.stamp", cache_dir); struct stat s;
 	if (!stat(stamp, &s) && s.st_mtime >= newest) { globfree(&g); return; }
 	char *q = tw_shq(icons_dir); free(tw_sh_out("mkdir -p %s", q));
-	for (size_t i = 0; i < g.gl_pathc; i++) { char *t = tw_shq(g.gl_pathv[i]); free(tw_sh_out("tar -xzf %s -C %s --wildcards '*.png' --transform 's#.*/##' 2>/dev/null", t, q)); free(t); }
+	/* 128x128 first, then 64x64 over it: the 64 pictures win where both exist (the size the list draws) */
+	for (int pass = 0; pass < 2; pass++)
+		for (size_t i = 0; i < g.gl_pathc; i++) {
+			bool big = strstr(g.gl_pathv[i], "128x128") != NULL; if (big != (pass == 0)) continue;
+			char *t = tw_shq(g.gl_pathv[i]);
+			free(tw_sh_out("tar -xf %s -C %s --wildcards '*.png' --transform 's#.*/##' 2>/dev/null", t, q)); free(t);
+		}
 	free(q); globfree(&g);
 	FILE *f = fopen(stamp, "w"); if (f) fclose(f);
 	struct timespec ts[2] = { { newest, 0 }, { newest, 0 } }; utimensat(AT_FDCWD, stamp, ts, 0);
+}
+/* package -> its AppStream icon: the cached picture's file name and the theme ("stock") name (build_apps writes
+ * <cache>/icons.tsv); read once by the icon workers */
+static pthread_mutex_t imap_mx = PTHREAD_MUTEX_INITIALIZER;
+static char (*imap)[3][96]; static int nimap; static bool imap_read;
+static void imap_load(void) {
+	pthread_mutex_lock(&imap_mx);
+	if (!imap_read) {
+		imap_read = true;
+		char path[PATH_MAX + 16]; snprintf(path, sizeof path, "%s/icons.tsv", cache_dir);
+		FILE *f = fopen(path, "r"); char l[400];
+		while (f && fgets(l, sizeof l, f)) {
+			l[strcspn(l, "\n")] = 0; char *a = l, *b = strchr(a, '\t'); if (!b) continue; *b++ = 0; char *c = strchr(b, '\t'); if (c) *c++ = 0;
+			imap = realloc(imap, (nimap + 1) * sizeof *imap);
+			snprintf(imap[nimap][0], 96, "%s", a); snprintf(imap[nimap][1], 96, "%s", b); snprintf(imap[nimap][2], 96, "%s", c ? c : ""); nimap++;
+		}
+		if (f) fclose(f);
+	}
+	pthread_mutex_unlock(&imap_mx);
+}
+static char *theme_icon(const char *name) {   /* worker: an installed theme picture by name */
+	if (!name || !name[0]) return NULL;
+	char p[PATH_MAX + 200];
+	if (name[0] == '/') return access(name, R_OK) ? NULL : strdup(name);
+	const char *dirs[] = { "/usr/share/icons/hicolor/64x64/apps", "/usr/share/icons/hicolor/48x48/apps", "/usr/share/icons/hicolor/128x128/apps",
+		"/usr/share/icons/hicolor/256x256/apps", "/usr/share/icons/hicolor/scalable/apps", "/usr/share/icons/Adwaita/scalable/apps",
+		"/usr/share/icons/hicolor/32x32/apps", "/usr/share/pixmaps" };
+	const char *ext[] = { ".png", ".svg", ".xpm" };
+	for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) for (int e = 0; e < 3; e++) {
+		snprintf(p, sizeof p, "%s/%s%s", dirs[i], name, ext[e]); if (!access(p, R_OK)) return strdup(p);
+	}
+	return NULL;
 }
 typedef struct { char pkg[80]; int size; cairo_surface_t *s; int state; } icon;
 static icon IC[256]; static int nic, ic_busy;
 static char *icon_path(const char *pkg) {   /* worker */
 	char p[PATH_MAX + 200];
 	snprintf(p, sizeof p, "/usr/local/share/goya/touchwiz/app-icons/%s.png", pkg); if (!access(p, R_OK)) return strdup(p);
+	imap_load();
+	for (int i = 0; i < nimap; i++) if (!strcmp(imap[i][0], pkg)) {
+		if (imap[i][1][0]) { snprintf(p, sizeof p, "%s/%s", icons_dir, imap[i][1]); if (!access(p, R_OK)) return strdup(p); }
+		char *t = theme_icon(imap[i][2]); if (t) return t;
+	}
 	snprintf(p, sizeof p, "%s/%s_*.png", icons_dir, pkg);
 	glob_t g; if (!glob(p, 0, NULL, &g) && g.gl_pathc) { char *r = strdup(g.gl_pathv[0]); globfree(&g); return r; }
 	globfree(&g);
-	const char *themes[] = { "/usr/share/icons/hicolor/64x64/apps", "/usr/share/icons/hicolor/48x48/apps", "/usr/share/icons/hicolor/128x128/apps", "/usr/share/pixmaps" };
 	char base[80]; snprintf(base, sizeof base, "%s", pkg); char *d = strchr(base, '-');
 	for (int k = 0; k < 2; k++) {
-		for (int i = 0; i < 4; i++) { snprintf(p, sizeof p, "%s/%s.png", themes[i], base); if (!access(p, R_OK)) return strdup(p); }
+		char *t = theme_icon(base); if (t) return t;
 		if (!d) break;
 		*d = 0;
 	}
@@ -150,7 +196,7 @@ static void draw_icon(cairo_t *cr, const char *pkg, tw_rect r) {
 	if (IC[i].s) {
 		double w = cairo_image_surface_get_width(IC[i].s), h = cairo_image_surface_get_height(IC[i].s), k = fmin(r.w / w, r.h / h);
 		cairo_save(cr); cairo_translate(cr, r.x + (r.w - w * k) / 2, r.y + (r.h - h * k) / 2); cairo_scale(cr, k, k);
-		cairo_set_source_surface(cr, IC[i].s, 0, 0); cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD); cairo_paint(cr); cairo_restore(cr);
+		tw_unflip_surface(cr, IC[i].s); cairo_set_source_surface(cr, IC[i].s, 0, 0); cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD); cairo_paint(cr); cairo_restore(cr);
 	} else tw_pic_fit(cr, SA "samsung_apps_default_00", r);
 }
 
@@ -195,9 +241,12 @@ static bool build_index(char *path, size_t n) {   /* worker */
 	char want[64]; snprintf(want, sizeof want, "#%.0f\n", stamp);
 	FILE *f = fopen(path, "r"); char first[64] = "";
 	if (f) { if (!fgets(first, sizeof first, f)) first[0] = 0; fclose(f); }
-	if (!strcmp(first, want)) { globfree(&g); return true; }
+	char itsv[PATH_MAX + 16]; snprintf(itsv, sizeof itsv, "%s/icons.tsv", cache_dir);
+	if (!strcmp(first, want) && !access(itsv, R_OK)) { globfree(&g); return true; }
 	char tmp[PATH_MAX + 16]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
 	FILE *o = fopen(tmp, "w"); if (!o) { globfree(&g); return false; }
+	char ipath[PATH_MAX + 16]; snprintf(ipath, sizeof ipath, "%s/icons.tsv", cache_dir);
+	FILE *io = fopen(ipath, "w");
 	for (size_t i = 0; i < g.gl_pathc; i++) {
 		FILE *in = fopen(g.gl_pathv[i], "r"); if (!in) continue;
 		char l[4096], pkg[128] = "", sec[64] = "", desc[512] = "";
@@ -211,8 +260,93 @@ static bool build_index(char *path, size_t n) {   /* worker */
 		fclose(in);
 	}
 	fclose(o); globfree(&g);
+	if (io) fclose(io);
+	pthread_mutex_lock(&imap_mx); imap_read = false; free(imap); imap = NULL; nimap = 0; pthread_mutex_unlock(&imap_mx);
 	char *a = tw_shq(tmp), *b = tw_shq(path);
 	free(tw_sh_out("{ printf '%%s\\n' '#%.0f'; LC_ALL=C sort -u -t \"$(printf '\\t')\" -k1,1 -k2,2 %s; } > %s.s && mv %s.s %s; rm -f %s", stamp, a, b, b, b, a));
+	free(a); free(b);
+	return true;
+}
+
+/* ------------------------------------------------------------------ every app with a window, by category (AppStream)
+ * The categories used to list only the ~40 apps written above. Debian's AppStream data (apt downloads it with the
+ * package lists: *_dep11_Components-armhf.yml.gz) names every desktop application with its categories: the
+ * category pages now show the chosen apps first, then every other app of that category.
+ * <cache>/apps.tsv: category \t name \t package \t summary, sorted; the first line is a stamp of the files */
+static int as_cat(const char *c) {   /* an AppStream category -> CATS[]; -1 = not one of ours */
+	static const char *m[][2] = { { "Game", "Games" }, { "Chat", "Communication" }, { "InstantMessaging", "Communication" }, { "Email", "Communication" },
+		{ "IRCClient", "Communication" }, { "Telephony", "Communication" }, { "VideoConference", "Communication" }, { "ContactManagement", "Communication" },
+		{ "WebBrowser", "Internet" }, { "FileTransfer", "Internet" }, { "P2P", "Internet" }, { "News", "Internet" }, { "Network", "Internet" },
+		{ "AudioVideo", "Multimedia" }, { "Audio", "Multimedia" }, { "Video", "Multimedia" }, { "Player", "Multimedia" }, { "Music", "Multimedia" },
+		{ "Office", "Office" }, { "WordProcessor", "Office" }, { "Spreadsheet", "Office" }, { "Presentation", "Office" }, { "TextEditor", "Office" },
+		{ "Graphics", "Graphics" }, { "Photography", "Graphics" }, { "Education", "Education" }, { "Science", "Education" }, { "Math", "Education" },
+		{ "Utility", "Tools" }, { "System", "Tools" }, { "Settings", "Tools" }, { "FileManager", "Tools" }, { "Development", "Tools" } };
+	for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) if (!strcmp(m[i][0], c)) for (int k = 0; k < NCATS; k++) if (!strcmp(CATS[k], m[i][1])) return k;
+	return -1;
+}
+static void yval(char *dst, size_t n, const char *v) {   /* a YAML scalar: 'quoted', "quoted" or plain */
+	while (*v == ' ') v++;
+	size_t l = strcspn(v, "\n"); char q = *v;
+	if ((q == '\'' || q == '"') && l >= 2 && v[l - 1] == q) { v++; l -= 2; }
+	if (l >= n) l = n - 1;
+	size_t o = 0; for (size_t i = 0; i < l; i++) { char c = v[i]; if (c == '\t') c = ' '; if (q == '\'' && c == '\'' && v[i + 1] == '\'') i++; dst[o++] = c; }
+	dst[o] = 0;
+}
+static bool build_apps(char *path, size_t n) {   /* worker */
+	snprintf(path, n, "%s/apps.tsv", cache_dir);
+	glob_t g; if (glob("/var/lib/apt/lists/*_dep11_Components-*.yml*", 0, NULL, &g)) { globfree(&g); return false; }
+	double stamp = 0; for (size_t i = 0; i < g.gl_pathc; i++) { struct stat st; if (!stat(g.gl_pathv[i], &st)) stamp += st.st_mtime + st.st_size; }
+	char want[64]; snprintf(want, sizeof want, "#%.0f\n", stamp);
+	FILE *f = fopen(path, "r"); char first[64] = "";
+	if (f) { if (!fgets(first, sizeof first, f)) first[0] = 0; fclose(f); }
+	char itsv[PATH_MAX + 16]; snprintf(itsv, sizeof itsv, "%s/icons.tsv", cache_dir);
+	if (!strcmp(first, want) && !access(itsv, R_OK)) { globfree(&g); return true; }
+	char tmp[PATH_MAX + 16]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
+	FILE *o = fopen(tmp, "w"); if (!o) { globfree(&g); return false; }
+	char ipath[PATH_MAX + 16]; snprintf(ipath, sizeof ipath, "%s/icons.tsv", cache_dir);
+	FILE *io = fopen(ipath, "w");
+	for (size_t i = 0; i < g.gl_pathc; i++) {
+		char *q = tw_shq(g.gl_pathv[i]), *c = tw_strdup_printf("zcat -f %s 2>/dev/null", q); free(q);
+		FILE *in = popen(c, "r"); free(c); if (!in) continue;
+		char l[2048], type[64] = "", pkg[128] = "", name[200] = "", sum[400] = ""; int cat = -1; char key[32] = "", sub[32] = "";
+		char icached[96] = "", istock[96] = "";
+		#define FLUSH() do { if (!strcmp(type, "desktop-application") && pkg[0] && cat >= 0 && !dev_pkg(pkg)) fprintf(o, "%s\t%s\t%s\t%s\n", CATS[cat], name[0] ? name : pkg, pkg, sum); \
+			if (io && pkg[0] && (icached[0] || istock[0])) fprintf(io, "%s\t%s\t%s\n", pkg, icached, istock); \
+			type[0] = pkg[0] = name[0] = sum[0] = icached[0] = istock[0] = 0; cat = -1; key[0] = sub[0] = 0; } while (0)
+		while (fgets(l, sizeof l, in)) {
+			if (!strncmp(l, "---", 3)) { FLUSH(); continue; }
+			if (l[0] != ' ' && l[0] != '-' && l[0] != '\n') {   /* a top-level key */
+				char *colon = strchr(l, ':'); if (!colon) continue;
+				size_t kl = colon - l; if (kl >= sizeof key) kl = sizeof key - 1; memcpy(key, l, kl); key[kl] = 0;
+				if (!strcmp(key, "Type")) yval(type, sizeof type, colon + 1);
+				else if (!strcmp(key, "Package")) yval(pkg, sizeof pkg, colon + 1);
+				continue;
+			}
+			char *t = l; while (*t == ' ') t++;
+			if (!strcmp(key, "Icon")) {   /* Icon:\n  cached:\n  - name: x_y.png\n    width: 64 / stock: y / cached: x_y.png */
+				if (!strncmp(t, "cached:", 7)) { snprintf(sub, sizeof sub, "cached"); char v[96]; yval(v, sizeof v, t + 7); if (v[0] && !icached[0]) snprintf(icached, sizeof icached, "%s", v); }
+				else if (!strncmp(t, "stock:", 6)) { snprintf(sub, sizeof sub, "stock"); if (!istock[0]) yval(istock, sizeof istock, t + 6); }
+				else if (!strncmp(t, "remote:", 7) || !strncmp(t, "local:", 6)) snprintf(sub, sizeof sub, "other");
+				else if (!strcmp(sub, "cached") && !strncmp(t, "- name:", 7) && !icached[0]) yval(icached, sizeof icached, t + 7);
+				continue;
+			}
+			if (!strcmp(key, "Name") && !name[0] && !strncmp(t, "C:", 2)) yval(name, sizeof name, t + 2);
+			else if (!strcmp(key, "Summary") && !sum[0] && !strncmp(t, "C:", 2)) yval(sum, sizeof sum, t + 2);
+			else if (!strcmp(key, "Categories") && t[0] == '-') {
+				char cn[64]; yval(cn, sizeof cn, t + 1); int k = as_cat(cn);
+				/* the first one of ours, but a game stays a game and a chat app stays Communication */
+				if (k >= 0 && (cat < 0 || !strcmp(CATS[k], "Games") || (!strcmp(CATS[k], "Communication") && strcmp(CATS[cat], "Games")))) cat = k;
+			}
+		}
+		FLUSH();
+		#undef FLUSH
+		pclose(in);
+	}
+	fclose(o); globfree(&g);
+	if (io) fclose(io);
+	pthread_mutex_lock(&imap_mx); imap_read = false; free(imap); imap = NULL; nimap = 0; pthread_mutex_unlock(&imap_mx);
+	char *a = tw_shq(tmp), *b = tw_shq(path);
+	free(tw_sh_out("{ printf '%%s\\n' '#%.0f'; LC_ALL=C sort -f -u -t \"$(printf '\\t')\" -k1,1 -k3,3 %s | sort -f -t \"$(printf '\\t')\" -k1,1 -k2,2; } > %s.s && mv %s.s %s; rm -f %s", stamp, a, b, b, b, a));
 	free(a); free(b);
 	return true;
 }
@@ -267,6 +401,28 @@ static void job_work(void *d) {
 				int c = p->counts[b]; p->counts[b] = p->counts[b - 1]; p->counts[b - 1] = c;
 			} else break;
 		}
+		break; }
+	case PG_CAT: {
+		/* the chosen apps of the category first, then every other app AppStream puts in it; 50 per page */
+		int per = 50, k = 0;
+		#define ADD(PK, NM, DS, HV) do { if (k >= j->page * per && k < (j->page + 1) * per) rows_add(&p->r, PK, NM, DS, HV); k++; } while (0)
+		for (int i = 0; i < NCAT; i++) if (!strcmp(CAT[i].cat, j->arg)) ADD(CAT[i].pkg, CAT[i].name, CAT[i].desc, CAT[i].heavy);
+		char path[PATH_MAX + 16];
+		if (build_apps(path, sizeof path)) {
+			FILE *f = fopen(path, "r"); char l[1024]; size_t sl = strlen(j->arg);
+			while (f && fgets(l, sizeof l, f)) {
+				if (l[0] == '#' || strncmp(l, j->arg, sl) || l[sl] != '\t') continue;
+				char *nm = l + sl + 1, *t1 = strchr(nm, '\t'); if (!t1) continue; *t1 = 0;
+				char *pk = t1 + 1, *t2 = strchr(pk, '\t'); if (!t2) continue; *t2 = 0;
+				char *ds = t2 + 1; ds[strcspn(ds, "\n")] = 0;
+				if (cat_entry(pk)) continue;
+				ADD(pk, nm, ds, false);
+			}
+			if (f) fclose(f);
+		} else snprintf(p->msg, sizeof p->msg, "Only the chosen apps: the full list needs the AppStream data (apt update with the appstream package).");
+		#undef ADD
+		p->pages = (k + per - 1) / per; p->page = j->page;
+		const char *pk[50]; for (int i = 0; i < p->r.n && i < 50; i++) pk[i] = p->r.r[i].pkg; refresh_status(pk, p->r.n < 50 ? p->r.n : 50);
 		break; }
 	case PG_SEC: {
 		char path[PATH_MAX + 16]; snprintf(path, sizeof path, "%s/index.tsv", cache_dir);
@@ -347,15 +503,14 @@ static void job_done(void *d) {
 	free(j); tw_redraw();
 }
 static void run_job(page *p, int kind, const char *arg, int pg) {
-	p->loading = true; snprintf(p->arg, sizeof p->arg, "%s", arg ? arg : "");
-	job *j = calloc(1, sizeof *j); j->depth = (int)(p - S); j->kind = kind; j->g = ++jgen; snprintf(j->arg, sizeof j->arg, "%s", arg ? arg : ""); j->page = pg;
+	/* arg may be p->arg itself (reloading the same page): copied first, snprintf onto itself is undefined */
+	char a[sizeof p->arg]; snprintf(a, sizeof a, "%s", arg ? arg : "");
+	p->loading = true; memcpy(p->arg, a, sizeof a);
+	job *j = calloc(1, sizeof *j); j->depth = (int)(p - S); j->kind = kind; j->g = ++jgen; snprintf(j->arg, sizeof j->arg, "%s", a); j->page = pg;
 	tw_thread(job_work, job_done, j);
 }
 static void open_detail(const char *pkg) { const entry *e = cat_entry(pkg); page *p = push(PG_DETAIL, e ? e->name : pkg, false); run_job(p, PG_DETAIL, pkg, 0); }
-static void open_category(const char *c) {
-	page *p = push(PG_CAT, c, false);
-	for (int i = 0; i < NCAT; i++) if (!strcmp(CAT[i].cat, c) && status_of(CAT[i].pkg) != 'm') rows_add(&p->r, CAT[i].pkg, CAT[i].name, CAT[i].desc, CAT[i].heavy);
-}
+static void open_category(const char *c) { page *p = push(PG_CAT, c, false); run_job(p, PG_CAT, c, 0); }
 static void featured_open(void) { push(suggest ? PG_FEAT : PG_FEAT, suggest ? "S Suggest" : "Samsung Apps", true); }
 
 /* ------------------------------------------------------------------ installing (goya-apt) */
@@ -456,7 +611,7 @@ static void body(cairo_t *cr, tw_rect r) {
 	switch (p->kind) {
 	case PG_FEAT: est = (NCATS + 1) * (46 + 160); break;
 	case PG_ALL: est = 50 + p->nsec * 52; break;
-	case PG_SEC: est = 50 + p->r.n * 66 + 70; break;
+	case PG_SEC: case PG_CAT: est = 50 + p->r.n * 66 + 90; break;
 	case PG_UPD: est = 140 + p->nups * 22; break;
 	case PG_DETAIL: est = 230 + tw_text_h(p->longdesc ? p->longdesc : "", r.w - 32, 15, TW_WRAP); break;
 	default: est = 50 + p->r.n * 66 + 40;
@@ -487,7 +642,17 @@ static void body(cairo_t *cr, tw_rect r) {
 			y += 162;
 		}
 		break; }
-	case PG_CAT: case PG_MINE: case PG_SEARCH: {
+	case PG_CAT: {
+		char t[260]; if (p->pages > 1) snprintf(t, sizeof t, "%s - page %d of %d", p->arg, p->page + 1, p->pages); else snprintf(t, sizeof t, "%s", p->arg);
+		bool m; band(cr, tw_r(x, y, w, 42), t, 0, false, &m); y += 42;
+		if (!p->r.n) tw_text(cr, "Nothing found.", tw_r(20, y + 30, w - 40, 30), 16, 0x707070, TW_CENTER);
+		y += pkg_list(cr, &p->r, x, y, w, r);
+		if (p->msg[0]) { tw_text(cr, p->msg, tw_r(20, y + 8, w - 40, 40), 13, 0x707070, TW_CENTER | TW_WRAP); y += 44; }
+		int pg = p->page; char cat[64]; snprintf(cat, sizeof cat, "%s", p->arg);
+		if (pg > 0 && sa_btn(cr, tw_id("prev", 0), tw_r(w / 2 - 170, y + 12, 150, 44), "< Previous", false)) run_job(p, PG_CAT, cat, pg - 1);
+		if (pg + 1 < p->pages && sa_btn(cr, tw_id("next", 0), tw_r(w / 2 + 20, y + 12, 150, 44), "Next >", false)) run_job(p, PG_CAT, cat, pg + 1);
+		break; }
+	case PG_MINE: case PG_SEARCH: {
 		char t[260]; snprintf(t, sizeof t, "%s", p->kind == PG_MINE ? "Installed from the Store" : p->title);
 		bool m; band(cr, tw_r(x, y, w, 42), t, 0, false, &m); y += 42;
 		if (!p->r.n) tw_text(cr, p->kind == PG_MINE ? "Apps you install from the Store appear here." : "Nothing found.", tw_r(20, y + 30, w - 40, 30), 16, 0x707070, TW_CENTER);

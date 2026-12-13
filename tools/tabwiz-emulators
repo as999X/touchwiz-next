@@ -13,8 +13,10 @@ export DEBIAN_FRONTEND=noninteractive
 have() { apt-cache show "$1" >/dev/null 2>&1; }
 want="retroarch retroarch-assets libretro-core-info libretro-nestopia libretro-snes9x libretro-mgba libretro-gambatte libretro-genesisplusgx libretro-beetle-pce-fast libretro-desmume mupen64plus-ui-console mupen64plus-video-rice mupen64plus-audio-sdl mupen64plus-input-sdl mupen64plus-rsp-hle"
 pk=""; for p in $want; do have "$p" && pk="$pk $p"; done
-echo "emulators: installing$pk"
-apt-get install -y --no-install-recommends $pk >/dev/null 2>&1 || echo "  (some emulator packages did not install)"
+if [ "${TABWIZ_EMU_CORES_ONLY:-0}" != 1 ]; then   # (the build: only the cores built here; RetroArch on first use)
+	echo "emulators: installing$pk"
+	apt-get install -y --no-install-recommends $pk >/dev/null 2>&1 || echo "  (some emulator packages did not install)"
+fi
 CORES=/usr/local/lib/libretro; mkdir -p $CORES
 build_core() {   # name repo makefile-args
 	n=$1; repo=$2; shift 2

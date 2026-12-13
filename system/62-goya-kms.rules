@@ -1,3 +1,0 @@
-# stable names: /dev/dri/goya-kms = panel (mmp-drm), /dev/dri/goya-gpu = Vivante GC1000 (etnaviv)
-SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="mmp-drm", SYMLINK+="dri/goya-kms"
-SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="etnaviv", SYMLINK+="dri/goya-gpu"

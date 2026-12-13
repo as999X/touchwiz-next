@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Sound test
+Name[ar]=اختبار الصوت
 Comment=Find out why there is no sound
 Exec=goya-soundtest
 Icon=audio-speakers

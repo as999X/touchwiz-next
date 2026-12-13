@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Log out
-Comment=TabWizDE: Log out (also when Phosh's own menu does not offer it)
-Icon=system-log-out
-Exec=sh -c 'gnome-session-quit --logout --no-prompt || loginctl terminate-session "$XDG_SESSION_ID"'
-Terminal=false
-OnlyShowIn=Phosh;GNOME;
-Categories=System;

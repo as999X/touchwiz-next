@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=YouTube
+Name[ar]=YouTube
 Comment=Watch videos
 Exec=goya-youtube
 Icon=goya-youtube

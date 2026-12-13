@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Power Cloud
+Name[ar]=Power Cloud
 Comment=Programs of a Google Colab session or of your PC, as tablet apps
 Exec=goya-powercloud
 Icon=network-workgroup

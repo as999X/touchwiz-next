@@ -132,7 +132,7 @@ static void white_icon(cairo_t *cr, const char *name, tw_rect r) {
 	cairo_surface_t *s = tw_img(name); if (!s) return;
 	double w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s), k = fmin(r.w / w, r.h / h);
 	cairo_save(cr); cairo_translate(cr, r.x + (r.w - w * k) / 2, r.y + (r.h - h * k) / 2); cairo_scale(cr, k, k);
-	cairo_set_source_rgba(cr, 1, 1, 1, 0.95); cairo_mask_surface(cr, s, 0, 0); cairo_restore(cr);
+	cairo_set_source_rgba(cr, 1, 1, 1, 0.95); tw_unflip_surface(cr, s); cairo_mask_surface(cr, s, 0, 0); cairo_restore(cr);
 }
 static bool bar_btn(cairo_t *cr, int id, tw_rect r, const char *icon, const char *text) {
 	if (tw_held(id, r)) { cairo_set_source_rgba(cr, 0.2, 0.71, 0.9, 0.4); cairo_rectangle(cr, r.x, r.y, r.w, r.h); cairo_fill(cr); }
@@ -149,7 +149,7 @@ static void cover(cairo_t *cr, const char *name, int w, int h) {
 	}
 	double sw = cairo_image_surface_get_width(s), sh = cairo_image_surface_get_height(s), k = fmax(w / sw, h / sh);
 	cairo_save(cr); cairo_translate(cr, (w - sw * k) / 2, (h - sh * k) / 2); cairo_scale(cr, k, k);
-	cairo_set_source_surface(cr, s, 0, 0); cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD); cairo_paint(cr); cairo_restore(cr);
+	tw_unflip_surface(cr, s); cairo_set_source_surface(cr, s, 0, 0); cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD); cairo_paint(cr); cairo_restore(cr);
 }
 static void frame(cairo_t *cr, int w, int h) {
 	json_object *cur = NULL, *day = NULL;

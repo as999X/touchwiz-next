@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Calculator
+Name[ar]=الآلة الحاسبة
 Comment=Calculator
 Exec=goya-calculator
 Icon=accessories-calculator

@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Photo frame
+Name[ar]=إطار الصور
 Exec=goya-photopick
 Icon=image-x-generic
 NoDisplay=true

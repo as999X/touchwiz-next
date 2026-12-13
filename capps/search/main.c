@@ -147,7 +147,7 @@ static void frame(cairo_t *cr, int w, int h) {
 			if (tw_row(tw_id("app", k), cr, r)) launch(a);
 			cairo_surface_t *ic = icon_of(a);
 			if (ic) { double iw = cairo_image_surface_get_width(ic), ih = cairo_image_surface_get_height(ic), kk = 44 / fmax(iw, ih);
-				cairo_save(cr); cairo_translate(cr, 18, ry + (TW_ROW_H - ih * kk) / 2); cairo_scale(cr, kk, kk); cairo_set_source_surface(cr, ic, 0, 0); cairo_paint(cr); cairo_restore(cr); }
+				cairo_save(cr); cairo_translate(cr, 18, ry + (TW_ROW_H - ih * kk) / 2); cairo_scale(cr, kk, kk); tw_unflip_surface(cr, ic); cairo_set_source_surface(cr, ic, 0, 0); cairo_paint(cr); cairo_restore(cr); }
 			tw_text(cr, a->name, tw_r(76, ry, w - 96, TW_ROW_H), 18, 0xffffff, TW_MIDDLE);
 		}
 		ry += TW_ROW_H;

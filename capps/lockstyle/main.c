@@ -57,7 +57,7 @@ static void paint_cover(cairo_t *cr, cairo_surface_t *s, tw_rect r) {
 	double iw = cairo_image_surface_get_width(s), ih = cairo_image_surface_get_height(s), k = fmax(r.w / iw, r.h / ih);
 	cairo_save(cr); cairo_rectangle(cr, r.x, r.y, r.w, r.h); cairo_clip(cr);
 	cairo_translate(cr, r.x + (r.w - iw * k) / 2, r.y + (r.h - ih * k) / 2); cairo_scale(cr, k, k);
-	cairo_set_source_surface(cr, s, 0, 0); cairo_paint(cr); cairo_restore(cr);
+	tw_unflip_surface(cr, s); cairo_set_source_surface(cr, s, 0, 0); cairo_paint(cr); cairo_restore(cr);
 }
 static int cur_pair(void) { const char *d = tw_cfg("lock_depth", ""); for (int i = 0; i < npr; i++) if (!strcmp(PR[i].dir, d)) return i; return -1; }
 static void rgb(cairo_t *cr, uint32_t c, double a) { cairo_set_source_rgba(cr, ((c >> 16) & 255) / 255.0, ((c >> 8) & 255) / 255.0, (c & 255) / 255.0, a); }
@@ -223,7 +223,7 @@ static void picker(cairo_t *cr, int w, int h) {
 			for (int yy = 0; yy < 8; yy++) for (int xx = 0; xx < 8; xx++) tw_fill_rect(cr, tw_r(r.x + xx * r.w / 8, r.y + yy * r.h / 8, r.w / 8 + 1, r.h / 8 + 1), (xx + yy) & 1 ? 0xcfcfcf : 0xf5f5f5);
 		} else tw_fill_rect(cr, r, 0xdcdcdc);
 		if (p->th) { double iw = cairo_image_surface_get_width(p->th), ih = cairo_image_surface_get_height(p->th), s = fmin(r.w / iw, r.h / ih);
-			cairo_save(cr); cairo_translate(cr, r.x + (r.w - iw * s) / 2, r.y + (r.h - ih * s) / 2); cairo_scale(cr, s, s); cairo_set_source_surface(cr, p->th, 0, 0); cairo_paint(cr); cairo_restore(cr); }
+			cairo_save(cr); cairo_translate(cr, r.x + (r.w - iw * s) / 2, r.y + (r.h - ih * s) / 2); cairo_scale(cr, s, s); tw_unflip_surface(cr, p->th); cairo_set_source_surface(cr, p->th, 0, 0); cairo_paint(cr); cairo_restore(cr); }
 		const char *b = strrchr(p->path, '/'); tw_text(cr, b ? b + 1 : p->path, tw_r(r.x, r.y + r.h + 2, r.w, 22), 11, 0x3a3a3a, TW_CENTER);
 		if (tw_tap(tw_id("pk", k), r)) {
 			if (pk_step == 1) { snprintf(pk_photo, PATH_MAX, "%s", p->path); pk_open(2); }

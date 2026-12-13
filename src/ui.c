@@ -4,6 +4,7 @@
  * Artwork: when the user imported the pictures of their own TouchWiz APKs (tools/goya-import-touchwiz) they are
  * used through tw_*(); otherwise everything is drawn here. Goya itself ships no Samsung files. */
 #include "goya.h"
+#include "../lib/tw_aosp_scroll.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,7 +83,7 @@ static int text(cairo_t *cr, const char *s, double size, int weight, double x, d
 	char font[160]; snprintf(font, sizeof font, "%s %s %.1fpx", FONT, weight == 0 ? "Light" : weight == 2 ? "Bold" : "", size);
 	PangoFontDescription *fd = pango_font_description_from_string(font);
 	pango_layout_set_font_description(L, fd); pango_font_description_free(fd);
-	pango_layout_set_text(L, s, -1);
+	pango_layout_set_text(L, tw_tr(s), -1);   /* the chosen language (lib/tw_i18n.c) */
 	if (w > 0) {
 		pango_layout_set_width(L, w * PANGO_SCALE); pango_layout_set_ellipsize(L, PANGO_ELLIPSIZE_END);
 		pango_layout_set_alignment(L, align == 1 ? PANGO_ALIGN_CENTER : align == 2 ? PANGO_ALIGN_RIGHT : PANGO_ALIGN_LEFT);
@@ -244,9 +245,8 @@ struct hitem { int page, col, row, w, h; enum itype type; char val[128]; struct 
 
 enum ov { OV_NONE, OV_RECENTS, OV_PANEL, OV_TRAY, OV_MENU, OV_POWER, OV_VOL };
 enum tk { T_NONE, T_BAR, T_HOME, T_DRAWER, T_RECENTS, T_PANEL, T_TRAY, T_MENU, T_EAT, T_DRAG, T_HOTSEAT, T_RESIZE, T_FLOAT, T_POWER, T_VOL, T_GUP, T_GBACK, T_GSW };
-struct sample { double t, x, y; };
 static struct {
-	int id; enum tk kind; double sx, sy, x, y, t0; struct sample s[8]; int ns;
+	int id; enum tk kind; double sx, sy, x, y, t0; struct aosp_vt vt;
 	bool moved, paging, long_fired; int hit; int bar_btn; int rec; double rec_dx;
 	struct view *fv; struct wlr_box fb0; int fpart;   /* pop-up window being moved / resized / pressed */
 	struct wl_event_source *long_timer;
@@ -278,6 +278,11 @@ static struct {
 	int drag; struct wlr_scene_buffer *dragbuf, *drop_buf; struct wlr_scene_rect *drop_rect;
 	double drag_ox, drag_oy, edge_since; int drop_col, drop_row, drop_hs, drag_from_hs; bool drop_ok, over_remove, over_uninst, drag_new;
 	double lid; int bulge_frame; struct wl_event_source *bulge_timer;
+	/* TouchWiz edit mode (touch and hold an item): the page shrinks, the edit bar (Create folder, Add page, App info,
+	 * Remove) on top, the page dots under it; ek 0..1 */
+	double pz;   /* TouchWiz page swipe: the pages zoom out to 80 % while they move (the user's photo), 0..1 */
+	double ek; bool ed_tw; int ed_hot; double dfx, dfy; int dw, dh;
+	struct wlr_scene_buffer *editbar; struct wlr_scene_rect *edpanel;
 	/* resource monitor samples */
 	double cpu_hist[90]; int nhist; unsigned long long cpu_prev[2]; int cpu_pct, ncpu, cpu_core[4];
 	struct wl_event_source *mon_timer;
@@ -570,7 +575,7 @@ static int text_f(cairo_t *cr, const char *font, const char *s, double size, dou
 	char f[200]; snprintf(f, sizeof f, "%s %.1fpx", font, size);
 	PangoFontDescription *fd = pango_font_description_from_string(f);
 	pango_layout_set_font_description(L, fd); pango_font_description_free(fd);
-	pango_layout_set_text(L, s, -1);
+	pango_layout_set_text(L, tw_tr(s), -1);
 	int tw, th; pango_layout_get_pixel_size(L, &tw, &th);
 	double dx = align == 1 ? x - tw / 2.0 : align == 2 ? x - tw : x;
 	if (shadow) { cairo_set_source_rgba(cr, 0, 0, 0, 0.55 * a); cairo_move_to(cr, dx + 1, y + 1.5); pango_cairo_show_layout(cr, L); }
@@ -583,7 +588,7 @@ static double text_wd(const char *font, const char *s, double size) {
 	PangoLayout *L = pango_cairo_create_layout(cr);
 	char f[200]; snprintf(f, sizeof f, "%s %.1fpx", font, size);
 	PangoFontDescription *fd = pango_font_description_from_string(f); pango_layout_set_font_description(L, fd); pango_font_description_free(fd);
-	pango_layout_set_text(L, s, -1); int tw, th; pango_layout_get_pixel_size(L, &tw, &th);
+	pango_layout_set_text(L, tw_tr(s), -1); int tw, th; pango_layout_get_pixel_size(L, &tw, &th);
 	g_object_unref(L); cairo_destroy(cr); cairo_surface_destroy(cs);
 	return tw;
 }
@@ -603,7 +608,7 @@ static void draw_time(cairo_t *cr, double x, double y, double fs, int align, boo
 	char f[200]; snprintf(f, sizeof f, CLOCKFONT " Light %.1fpx", fs);
 	PangoFontDescription *fd = pango_font_description_from_string(f);
 	pango_layout_set_font_description(L, fd); pango_font_description_free(fd);
-	pango_layout_set_text(L, p, -1);
+	pango_layout_set_text(L, tw_tr(p), -1);
 	int tw, th; pango_layout_get_pixel_size(L, &tw, &th);
 	double ampm = clock24() ? 0 : fs * 0.42;
 	double dx = align == 1 ? x - (tw + ampm) / 2 : align == 2 ? x - tw - ampm : x;
@@ -1211,7 +1216,7 @@ static void widget_promo(cairo_t *cr, double w, double h, enum itype t) {
 	PangoLayout *L = pango_cairo_create_layout(cr);
 	PangoFontDescription *fd = pango_font_description_from_string(FONT " 13px"); pango_layout_set_font_description(L, fd); pango_font_description_free(fd);
 	double tx = t == IT_SSUGGEST ? m + 14 : m + 14 + pw + 14, tw = t == IT_SSUGGEST ? w - 2 * m - pw - 34 : w - m - 14 - tx;
-	pango_layout_set_width(L, tw * PANGO_SCALE); pango_layout_set_wrap(L, PANGO_WRAP_WORD); pango_layout_set_text(L, line, -1);
+	pango_layout_set_width(L, tw * PANGO_SCALE); pango_layout_set_wrap(L, PANGO_WRAP_WORD); pango_layout_set_text(L, tw_tr(line), -1);
 	pango_layout_set_height(L, -(t == IT_SSUGGEST ? 7 : 4)); pango_layout_set_ellipsize(L, PANGO_ELLIPSIZE_END);
 	cairo_set_source_rgb(cr, 0.85, 0.87, 0.89); cairo_move_to(cr, tx, cy + 10); pango_cairo_show_layout(cr, L); g_object_unref(L);
 	/* bottom bar */
@@ -1469,6 +1474,41 @@ static int bar_btn_x[5];
 static bool bar_bt_on, bar_muted;
 /* TouchWiz UX system bar (SystemUI of the Galaxy Tab 10.1): back, home, recent, capture, the ^ tray handle in the
  * middle, notifications + time with a small AM/PM + wifi + battery on the right */
+/* the right end of the TouchWiz UX bar (battery, Wi-Fi, BT, silent, time, notifications); the lock screen's bar
+ * uses this same drawing, so both look alike; returns where the icons end */
+static double bar_status_ux(cairo_t *cr, int W) {
+	/* right side, from the edge inwards: battery, wifi, AM/PM, time, notifications */
+	double sx = W - 10;
+	int cap = read_int("/sys/class/power_supply/battery/capacity", -1);
+	char st[32] = ""; read_str("/sys/class/power_supply/battery/status", st, sizeof st);
+	bool chg = !strcmp(st, "Charging");
+	if (cap >= 0) {
+		static const int lv[] = { 0, 15, 28, 43, 57, 71, 85, 100 };
+		int l = 0; for (int i = 0; i < 8; i++) if (cap >= lv[i]) l = lv[i];
+		char n[96]; if (!strcmp(st, "Full")) snprintf(n, sizeof n, "ics-systemui/stat_sys_battery_full");
+		else snprintf(n, sizeof n, "ics-systemui/stat_sys_battery_%s%d", chg ? "charge_anim" : "", l);
+		if (tw_put(cr, n, sx - 16, 12)) sx -= 22;
+	}
+	int q = wifi_quality();
+	if (q >= 0) {
+		int bars = q > 55 ? 4 : q > 40 ? 3 : q > 25 ? 2 : q > 10 ? 1 : 0;
+		char n[96]; snprintf(n, sizeof n, "ics-systemui/stat_sys_wifi_signal_%d_fully", bars);
+		if (tw_put(cr, n, sx - 26, 12) || (snprintf(n, sizeof n, "ics-systemui/stat_sys_wifi_signal_%d", bars), tw_put(cr, n, sx - 26, 12))) sx -= 30;
+	}
+	if (bar_bt_on && tw_put(cr, "ics-systemui/stat_sys_data_bluetooth", sx - 24, 12)) sx -= 28;
+	if (bar_muted && tw_put(cr, "ics-systemui/stat_sys_ringer_silent", sx - 24, 12)) sx -= 28;
+	time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
+	char tb[16]; strftime(tb, sizeof tb, clock24() ? "%H:%M" : "%l:%M", &tm);
+	if (!clock24()) { int aw = text(cr, tm.tm_hour < 12 ? "AM" : "PM", 14, 1, sx - 2, 20, 0, 2, 1, 1, 1, 1, false); sx -= aw + 5; }
+	int tw = text(cr, tb[0] == ' ' ? tb + 1 : tb, 30, 0, sx, 4, 0, 2, 1, 1, 1, 1, false);
+	sx -= tw + 12;
+	for (int i = 0; i < n_notifs && i < 4; i++) {
+		if (notifs[i].img) paint_surface(cr, notifs[i].img, sx - 26, 12, 24);
+		else if (!tw_put(cr, "ics-systemui/stat_notify_more", sx - 24, 12)) { cairo_set_source_rgb(cr, 0.8, 0.8, 0.8); cairo_arc(cr, sx - 13, 24, 6, 0, 2 * M_PI); cairo_fill(cr); }
+		sx -= 30;
+	}
+	return sx;
+}
 static bool draw_bar_ux(void) {
 	if (!tw_img("ics-systemui/tw_ic_sysbar_back_normal")) return false;
 	int x0 = 36, step = 74;
@@ -1498,36 +1538,7 @@ static bool draw_bar_ux(void) {
 			else { cairo_set_source_rgba(cr, 1, 1, 1, 0.8); cairo_rectangle(cr, bar_float_x[i] - 12, BAR_H / 2.0 - 12, 24, 20); cairo_stroke(cr); }
 			cairo_set_source_rgba(cr, HOLO, 1); cairo_rectangle(cr, bar_float_x[i] - 10, BAR_H - 6, 20, 3); cairo_fill(cr);
 		}
-		/* right side, from the edge inwards: battery, wifi, AM/PM, time, notifications */
-		double sx = G.W - 10;
-		int cap = read_int("/sys/class/power_supply/battery/capacity", -1);
-		char st[32] = ""; read_str("/sys/class/power_supply/battery/status", st, sizeof st);
-		bool chg = !strcmp(st, "Charging");
-		if (cap >= 0) {
-			static const int lv[] = { 0, 15, 28, 43, 57, 71, 85, 100 };
-			int l = 0; for (int i = 0; i < 8; i++) if (cap >= lv[i]) l = lv[i];
-			char n[96]; if (!strcmp(st, "Full")) snprintf(n, sizeof n, "ics-systemui/stat_sys_battery_full");
-			else snprintf(n, sizeof n, "ics-systemui/stat_sys_battery_%s%d", chg ? "charge_anim" : "", l);
-			if (tw_put(cr, n, sx - 16, 12)) sx -= 22;
-		}
-		int q = wifi_quality();
-		if (q >= 0) {
-			int bars = q > 55 ? 4 : q > 40 ? 3 : q > 25 ? 2 : q > 10 ? 1 : 0;
-			char n[96]; snprintf(n, sizeof n, "ics-systemui/stat_sys_wifi_signal_%d_fully", bars);
-			if (tw_put(cr, n, sx - 26, 12) || (snprintf(n, sizeof n, "ics-systemui/stat_sys_wifi_signal_%d", bars), tw_put(cr, n, sx - 26, 12))) sx -= 30;
-		}
-		if (bar_bt_on && tw_put(cr, "ics-systemui/stat_sys_data_bluetooth", sx - 24, 12)) sx -= 28;
-		if (bar_muted && tw_put(cr, "ics-systemui/stat_sys_ringer_silent", sx - 24, 12)) sx -= 28;
-		time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
-		char tb[16]; strftime(tb, sizeof tb, clock24() ? "%H:%M" : "%l:%M", &tm);
-		if (!clock24()) { int aw = text(cr, tm.tm_hour < 12 ? "AM" : "PM", 14, 1, sx - 2, 20, 0, 2, 1, 1, 1, 1, false); sx -= aw + 5; }
-		int tw = text(cr, tb[0] == ' ' ? tb + 1 : tb, 30, 0, sx, 4, 0, 2, 1, 1, 1, 1, false);
-		sx -= tw + 12;
-		for (int i = 0; i < n_notifs && i < 4; i++) {
-			if (notifs[i].img) paint_surface(cr, notifs[i].img, sx - 26, 12, 24);
-			else if (!tw_put(cr, "ics-systemui/stat_notify_more", sx - 24, 12)) { cairo_set_source_rgb(cr, 0.8, 0.8, 0.8); cairo_arc(cr, sx - 13, 24, 6, 0, 2 * M_PI); cairo_fill(cr); }
-			sx -= 30;
-		}
+		double sx = bar_status_ux(cr, G.W);
 		if (osk_visible()) tw_put(cr, "ics-systemui/ic_sysbar_ime_default", sx - 32, 10);   /* keyboard in use (photos) */
 	});
 	return true;
@@ -1535,38 +1546,68 @@ static bool draw_bar_ux(void) {
 /* the system bar while the screen is locked (Android 4 tablet, from the user's photos): no navigation keys and no
  * clock; the keyboard-hide arrow on the left while the password keyboard is up; notifications, the network state and
  * the battery on the right */
-void ui_lock_bar(cairo_t *cr, int w, bool ime) {
-	cairo_save(cr);
-	cairo_surface_t *tile = tw_img("ics-systemui/status_bar_bg_tile");
-	cairo_rectangle(cr, 0, 0, w, BAR_H); cairo_clip(cr);
-	if (tile) { cairo_set_source_surface(cr, tile, 0, 0); cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_REPEAT); cairo_paint(cr); }
-	else { cairo_set_source_rgb(cr, 0.05, 0.05, 0.05); cairo_paint(cr); }
-	if (ime && !tw_put(cr, "ics-systemui/ic_sysbar_back_ime_default", 0, 0)) { cairo_set_source_rgb(cr, 0.8, 0.8, 0.8); glyph(cr, "caret", 36, BAR_H / 2.0, 26); }
-	double sx = w - 10;
+/* clock, battery, Wi-Fi, Bluetooth, silent, notification icons: the right end of the system bar; the lock screen's
+ * bar uses the same (it said "No Internet connection" whenever the Wi-Fi driver was not up yet when it was drawn) */
+static void bar_status(cairo_t *cr, int w) {
+	/* clock + status */
+	time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
+	char tb[16]; strftime(tb, sizeof tb, clock24() ? "%H:%M" : "%l:%M", &tm);
+	int tw = text(cr, tb[0] == ' ' ? tb + 1 : tb, 26, 1, w - 14, 9, 0, 2, 1, 1, 1, 1, false);
+	double sx = w - 22 - tw;
 	int cap = read_int("/sys/class/power_supply/battery/capacity", -1);
 	char st[32] = ""; read_str("/sys/class/power_supply/battery/status", st, sizeof st);
-	bool chg = !strcmp(st, "Charging");
+	bool chg = !strcmp(st, "Charging") || !strcmp(st, "Full");
 	if (cap >= 0) {
-		static const int lv[] = { 0, 15, 28, 43, 57, 71, 85, 100 };
-		int l = 0; for (int i = 0; i < 8; i++) if (cap >= lv[i]) l = lv[i];
-		char n[96]; if (!strcmp(st, "Full")) snprintf(n, sizeof n, "ics-systemui/stat_sys_battery_full");
-		else snprintf(n, sizeof n, "ics-systemui/stat_sys_battery_%s%d", chg ? "charge_anim" : "", l);
-		if (tw_put(cr, n, sx - 16, 12)) sx -= 24;
+		static const int lv[] = { 4, 10, 20, 34, 49, 64, 79, 94, 100 };
+		int l = 4; for (int i = 0; i < 9; i++) if (cap >= lv[i]) l = lv[i];
+		char nm[80]; snprintf(nm, sizeof nm, "systemui/tw_stat_sys_battery_%s%d", chg ? "charge_" : "", l);
+		if (tw_put(cr, nm, sx - 21, 12)) sx -= 27;
+		else {
+			double bx = sx - 12, by = 12;
+			cairo_set_source_rgb(cr, 0.8, 0.8, 0.8); cairo_set_line_width(cr, 1.5);
+			cairo_rectangle(cr, bx, by + 3, 12, 22); cairo_stroke(cr); cairo_rectangle(cr, bx + 3.5, by, 5, 3); cairo_fill(cr);
+			double fh = 20 * cap / 100.0;
+			if (chg) cairo_set_source_rgb(cr, TW_GREEN); else if (cap <= 15) cairo_set_source_rgb(cr, 0.95, 0.2, 0.15); else cairo_set_source_rgb(cr, 0.2, 0.71, 0.9);
+			cairo_rectangle(cr, bx + 1.5, by + 4 + 20 - fh, 9, fh); cairo_fill(cr);
+			sx = bx - 10;
+		}
 	}
 	int q = wifi_quality();
 	if (q >= 0) {
 		int bars = q > 55 ? 4 : q > 40 ? 3 : q > 25 ? 2 : q > 10 ? 1 : 0;
-		char n[96]; snprintf(n, sizeof n, "ics-systemui/stat_sys_wifi_signal_%d_fully", bars);
-		if (tw_put(cr, n, sx - 26, 12) || (snprintf(n, sizeof n, "ics-systemui/stat_sys_wifi_signal_%d", bars), tw_put(cr, n, sx - 26, 12))) sx -= 30;
-	} else { int tw = text(cr, "No Internet connection", 15, 1, sx - 2, 15, 0, 2, 1, 1, 1, 1, false); sx -= tw + 12; }
-	if (bar_bt_on && tw_put(cr, "ics-systemui/stat_sys_data_bluetooth", sx - 24, 12)) sx -= 28;
-	if (bar_muted && tw_put(cr, "ics-systemui/stat_sys_ringer_silent", sx - 24, 12)) sx -= 28;
-	for (int i = 0; i < n_notifs && i < 4; i++) {
-		if (notifs[i].img) paint_surface(cr, notifs[i].img, sx - 26, 12, 24);
-		else tw_put(cr, "ics-systemui/stat_notify_more", sx - 24, 12);
-		sx -= 30;
+		char nm[80]; snprintf(nm, sizeof nm, "systemui/stat_sys_wifi_signal_%d", bars);
+		if (tw_put(cr, nm, sx - 27, 12)) sx -= 31;
+		else {
+			double x = sx - 22, y = 34;
+			cairo_move_to(cr, x, y); cairo_line_to(cr, x + 22, y); cairo_line_to(cr, x + 11, y - 22); cairo_close_path(cr);
+			cairo_set_source_rgba(cr, 0.8, 0.8, 0.8, 0.3); cairo_fill(cr);
+			double f = bars / 4.0;
+			cairo_move_to(cr, x + 11 - 11 * f, y); cairo_line_to(cr, x + 11 + 11 * f, y); cairo_line_to(cr, x + 11, y - 22 * f); cairo_close_path(cr);
+			cairo_set_source_rgb(cr, 0.2, 0.71, 0.9); cairo_fill(cr);
+			sx = x - 10;
+		}
 	}
-	if (ime) tw_put(cr, "ics-systemui/ic_sysbar_ime_default", sx - 32, 10);
+	if (bar_bt_on && tw_put(cr, "systemui/stat_sys_data_bluetooth", sx - 24, 12)) sx -= 28;
+	if (bar_muted && tw_put(cr, "systemui/stat_sys_ringer_silent", sx - 24, 12)) sx -= 28;
+	/* notification icons */
+	for (int i = 0; i < n_notifs && i < 4; i++) {
+		if (notifs[i].img) paint_surface(cr, notifs[i].img, sx - 30, 11, 26);
+		else if (!tw_fit(cr, "systemui/stat_notify_more", sx - 30, 11, 26, 26)) { cairo_set_source_rgb(cr, 0.8, 0.8, 0.8); cairo_arc(cr, sx - 17, 24, 7, 0, 2 * M_PI); cairo_fill(cr); }
+		sx -= 32;
+	}
+}
+void ui_lock_bar(cairo_t *cr, int w, bool ime) {
+	cairo_save(cr);
+	cairo_rectangle(cr, 0, 0, w, BAR_H); cairo_clip(cr);
+	bool ux = tw_img("ics-systemui/tw_ic_sysbar_back_normal") != NULL;
+	if (ux || !tw_fill(cr, wide() ? "systemui/tw_navigationbar_bg_land" : "systemui/tw_navigationbar_bg", 0, 0, w, BAR_H)) {
+		cairo_surface_t *tile = tw_img("ics-systemui/status_bar_bg_tile");
+		if (tile) { cairo_set_source_surface(cr, tile, 0, 0); cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_REPEAT); cairo_paint(cr); }
+		else { cairo_set_source_rgb(cr, 0.05, 0.05, 0.05); cairo_paint(cr); }
+	}
+	if (ime && !tw_put(cr, "ics-systemui/ic_sysbar_back_ime_default", 0, 0)) { cairo_set_source_rgb(cr, 0.8, 0.8, 0.8); glyph(cr, "caret", 36, BAR_H / 2.0, 26); }
+	if (ux) bar_status_ux(cr, w);   /* the same right end as after unlocking */
+	else bar_status(cr, w);
 	cairo_restore(cr);
 }
 static void draw_bar(void) {
@@ -1605,52 +1646,7 @@ static void draw_bar(void) {
 			cairo_set_source_rgb(cr, 0.82, 0.82, 0.82);
 			glyph(cr, gs[i], bar_btn_x[i], BAR_H / 2.0, i == 4 ? 30 : 34);
 		}
-		/* clock + status */
-		time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
-		char tb[16]; strftime(tb, sizeof tb, clock24() ? "%H:%M" : "%l:%M", &tm);
-		int tw = text(cr, tb[0] == ' ' ? tb + 1 : tb, 26, 1, G.W - 14, 9, 0, 2, 1, 1, 1, 1, false);
-		double sx = G.W - 22 - tw;
-		int cap = read_int("/sys/class/power_supply/battery/capacity", -1);
-		char st[32] = ""; read_str("/sys/class/power_supply/battery/status", st, sizeof st);
-		bool chg = !strcmp(st, "Charging") || !strcmp(st, "Full");
-		if (cap >= 0) {
-			static const int lv[] = { 4, 10, 20, 34, 49, 64, 79, 94, 100 };
-			int l = 4; for (int i = 0; i < 9; i++) if (cap >= lv[i]) l = lv[i];
-			char nm[80]; snprintf(nm, sizeof nm, "systemui/tw_stat_sys_battery_%s%d", chg ? "charge_" : "", l);
-			if (tw_put(cr, nm, sx - 21, 12)) sx -= 27;
-			else {
-				double bx = sx - 12, by = 12;
-				cairo_set_source_rgb(cr, 0.8, 0.8, 0.8); cairo_set_line_width(cr, 1.5);
-				cairo_rectangle(cr, bx, by + 3, 12, 22); cairo_stroke(cr); cairo_rectangle(cr, bx + 3.5, by, 5, 3); cairo_fill(cr);
-				double fh = 20 * cap / 100.0;
-				if (chg) cairo_set_source_rgb(cr, TW_GREEN); else if (cap <= 15) cairo_set_source_rgb(cr, 0.95, 0.2, 0.15); else cairo_set_source_rgb(cr, 0.2, 0.71, 0.9);
-				cairo_rectangle(cr, bx + 1.5, by + 4 + 20 - fh, 9, fh); cairo_fill(cr);
-				sx = bx - 10;
-			}
-		}
-		int q = wifi_quality();
-		if (q >= 0) {
-			int bars = q > 55 ? 4 : q > 40 ? 3 : q > 25 ? 2 : q > 10 ? 1 : 0;
-			char nm[80]; snprintf(nm, sizeof nm, "systemui/stat_sys_wifi_signal_%d", bars);
-			if (tw_put(cr, nm, sx - 27, 12)) sx -= 31;
-			else {
-				double x = sx - 22, y = 34;
-				cairo_move_to(cr, x, y); cairo_line_to(cr, x + 22, y); cairo_line_to(cr, x + 11, y - 22); cairo_close_path(cr);
-				cairo_set_source_rgba(cr, 0.8, 0.8, 0.8, 0.3); cairo_fill(cr);
-				double f = bars / 4.0;
-				cairo_move_to(cr, x + 11 - 11 * f, y); cairo_line_to(cr, x + 11 + 11 * f, y); cairo_line_to(cr, x + 11, y - 22 * f); cairo_close_path(cr);
-				cairo_set_source_rgb(cr, 0.2, 0.71, 0.9); cairo_fill(cr);
-				sx = x - 10;
-			}
-		}
-		if (bar_bt_on && tw_put(cr, "systemui/stat_sys_data_bluetooth", sx - 24, 12)) sx -= 28;
-		if (bar_muted && tw_put(cr, "systemui/stat_sys_ringer_silent", sx - 24, 12)) sx -= 28;
-		/* notification icons */
-		for (int i = 0; i < n_notifs && i < 4; i++) {
-			if (notifs[i].img) paint_surface(cr, notifs[i].img, sx - 30, 11, 26);
-			else if (!tw_fit(cr, "systemui/stat_notify_more", sx - 30, 11, 26, 26)) { cairo_set_source_rgb(cr, 0.8, 0.8, 0.8); cairo_arc(cr, sx - 17, 24, 7, 0, 2 * M_PI); cairo_fill(cr); }
-			sx -= 32;
-		}
+		bar_status(cr, G.W);
 	});
 }
 static void battery_watch(void) {
@@ -1669,6 +1665,7 @@ static void battery_watch(void) {
 void ui_status_update(void) {
 	if (!G.W) return;
 	draw_bar();
+	if (lock_active()) lock_bar_update();   /* the lock screen's bar shows the same, live */
 	battery_watch();
 	run_cmd("nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null", wifi_name_done, NULL);
 	/* widgets on the visible home page that show the time: only when the minute changed */
@@ -2019,11 +2016,16 @@ static int tray_hit(double x, double y) {
  * TouchWiz global actions dialog: dark holo dialog, "Device options", rows with the framework icons */
 static const char *power_rows[] = { "Power off", "Restart", "Log out", "Airplane mode", "Silent mode" };
 #define POWER_ROW 72
+/* its own top tree with its own shade: above the lock screen's tree (lock.c raises that over the shell) */
+static struct wlr_scene_tree *pw_top; static struct wlr_scene_rect *pw_dim;
 static void power_draw(void) {
+	if (!pw_top) { pw_top = wlr_scene_tree_create(&G.scene->tree); float c[4] = { 0, 0, 0, 0.45 }; pw_dim = wlr_scene_rect_create(pw_top, 1, 1, c); }
+	wlr_scene_rect_set_size(pw_dim, G.W, G.H);
+	wlr_scene_node_raise_to_top(&pw_top->node);
 	int n = 5, w = 440, h = 64 + n * POWER_ROW + 8;
 	int x = (G.W - w) / 2, y = (G.H - BAR_H - h) / 2; if (y < 8) y = 8;
 	U.power_box = (struct wlr_box){ x, y, w, h }; U.power_n = n;
-	PAINT(U.power, G.t_ui, w, h, x, y, {
+	PAINT(U.power, pw_top, w, h, x, y, {
 		if (!tw_9(cr, "ics-framework/dialog_full_holo_dark", 0, 0, w, h)) {
 			rrect(cr, 0, 0, w, h, 4); cairo_set_source_rgba(cr, 0.10, 0.11, 0.12, 0.98); cairo_fill(cr); }
 		text(cr, "Device options", 22, 1, 24, 16, w - 48, 0, HOLO, 1, false);
@@ -2038,7 +2040,7 @@ static void power_draw(void) {
 			if (i == 3) { a = U.airplane ? "ics-framework/tw_ic_lock_airplane_mode" : "ics-framework/tw_ic_lock_airplane_mode_off"; b = U.airplane ? "ics-framework/ic_lock_airplane_mode" : "ics-framework/ic_lock_airplane_mode_off"; }
 			if (i == 4) { a = U.silent ? "ics-framework/tw_ic_lock_silent_mode" : "ics-framework/tw_ic_lock_silent_mode_off"; b = U.silent ? "ics-framework/ic_lock_silent_mode" : "ics-framework/ic_lock_silent_mode_off"; }
 			if (!tw_fit(cr, a, 22, ry + 12, 48, 48)) tw_fit(cr, b, 22, ry + 12, 48, 48);
-			text(cr, power_rows[i], 20, 1, 86, ry + 14, w - 110, 0, 1, 1, 1, 1, false);
+			text(cr, power_rows[i], 20, 1, 86, ry + 14, w - 110, 0, 1, 1, 1, i == 2 && (lock_active() || G.setup) ? 0.35 : 1, false);
 			if (i >= 3) text(cr, i == 3 ? (U.airplane ? "Airplane mode is ON" : "Airplane mode is OFF") : (U.silent ? "Sound is OFF" : "Sound is ON"),
 				14, 1, 86, ry + 42, w - 110, 0, 0.7, 0.7, 0.7, 1, false);
 			if (i < n - 1) { cairo_set_source_rgba(cr, 1, 1, 1, 0.1); cairo_rectangle(cr, 16, ry + POWER_ROW - 1, w - 32, 1); cairo_fill(cr); }
@@ -2047,8 +2049,7 @@ static void power_draw(void) {
 	wlr_scene_node_raise_to_top(&U.power->node);
 }
 static void airplane_done(const char *out, void *d) { U.airplane = out && strstr(out, "blocked") && !strstr(out, "unblocked"); if (U.ov == OV_POWER) { power_draw(); schedule_frame(); } }
-void ui_power_menu(void) {
-	if (lock_active()) return;
+void ui_power_menu(void) {   /* also over the lock screen and the first-boot setup (Android: power key held) */
 	if (U.ov != OV_NONE) overlay_close();
 	U.silent = U.mute;
 	run_cmd("rfkill list wifi | grep -m1 'Soft blocked: yes' >/dev/null && echo blocked || echo unblocked", airplane_done, NULL);
@@ -2064,7 +2065,8 @@ static void power_tap(int i) {
 	switch (i) {
 	case 0: overlay_close(); ui_toast("Shutting down…"); run_cmd("sleep 1; systemctl poweroff || loginctl poweroff", NULL, NULL); break;
 	case 1: overlay_close(); ui_toast("Restarting…"); run_cmd("sleep 1; systemctl reboot || loginctl reboot", NULL, NULL); break;
-	case 2: overlay_close(); wl_display_terminate(G.display); break;
+	case 2: if (lock_active() || G.setup) break;   /* no log out from the lock screen or the setup */
+		overlay_close(); wl_display_terminate(G.display); break;
 	case 3: U.airplane = !U.airplane;
 		run_cmd(U.airplane ? "rfkill block all" : "rfkill unblock all", NULL, NULL);
 		U.wifi = U.bt = !U.airplane; overlay_close(); ui_toast(U.airplane ? "Airplane mode is on" : "Airplane mode is off"); break;
@@ -2481,6 +2483,9 @@ static void sfade_apply(void) {
 }
 static void hz_apply(void);
 static void gsw_apply(void);
+static void ed_apply(void);
+static void ed_map(double x, double y, double *X, double *Y);
+static double ed_k(void);
 void ui_apply(void) {
 	if (!G.W) return;
 	if (U.bar) wlr_scene_node_set_enabled(&U.bar->node, !fs_hides_bar() && !G.setup);
@@ -2494,19 +2499,38 @@ void ui_apply(void) {
 	bool zoom = dp > 0.001 && dp < 0.999;
 	for (int i = 0; i < U.nitems; i++) {
 		struct hitem *it = &U.items[i];
-		if (!it->sb || it->page != U.page) continue;
+		if (!it->sb) continue;
+		if (it->page != U.page && !(U.pz > 0.001 && !zoom)) {   /* back to full size after a page swipe */
+			if (it->sb->dst_width) { wlr_scene_buffer_set_dest_size(it->sb, 0, 0); wlr_scene_node_set_position(&it->sb->node, 4 + it->col * U.cell_w, it->row * U.cell_h); }
+			continue;
+		}
 		int w = it->w * U.cell_w, h = it->h * U.cell_h;
+		if (U.pz > 0.001 && !zoom && U.ek < 0.001) {   /* page swipe: each page shrinks around its own centre */
+			double pk = 1 - 0.2 * U.pz, pcx = it->page * G.W + U.home_off + G.W / 2.0, pcy = U.grid_y + (G.H - BAR_H - U.grid_y) / 2.0;
+			double ax = it->page * G.W + U.home_off + 4 + it->col * U.cell_w, ay = U.grid_y + it->row * U.cell_h;
+			wlr_scene_buffer_set_dest_size(it->sb, w * pk < 1 ? 1 : w * pk, h * pk < 1 ? 1 : h * pk);
+			wlr_scene_node_set_position(&it->sb->node, pcx + (ax - pcx) * pk - (it->page * G.W + U.home_off), pcy + (ay - pcy) * pk - U.grid_y);
+			wlr_scene_buffer_set_opacity(it->sb, ha);
+			continue;
+		}
 		double ax = U.page * G.W + U.home_off + 4 + it->col * U.cell_w, ay = U.grid_y + it->row * U.cell_h;
 		double tx = U.page * G.W + U.home_off, ty = U.grid_y;
 		if (zoom) {
 			wlr_scene_buffer_set_dest_size(it->sb, w * hz < 1 ? 1 : w * hz, h * hz < 1 ? 1 : h * hz);
 			wlr_scene_node_set_position(&it->sb->node, cx + (ax - cx) * hz - tx, cy + (ay - cy) * hz - ty);
+		} else if (U.ek > 0.001) {   /* TouchWiz edit mode: the page at its small size */
+			double X, Y, k = ed_k(); ed_map(ax, ay, &X, &Y);
+			wlr_scene_buffer_set_dest_size(it->sb, w * k < 1 ? 1 : w * k, h * k < 1 ? 1 : h * k);
+			wlr_scene_node_set_position(&it->sb->node, X - tx, Y - ty);
 		} else {
 			wlr_scene_buffer_set_dest_size(it->sb, 0, 0);
 			wlr_scene_node_set_position(&it->sb->node, ax - tx, ay - ty);
 		}
 		wlr_scene_buffer_set_opacity(it->sb, ha);
 	}
+	/* edit mode: the other pages stay hidden (the photo: only the small page between the edges) */
+	for (int i = 0; i < U.nitems; i++) if (U.items[i].sb && U.items[i].page != U.page && !(g.kind == T_DRAG && U.drag == i))
+		wlr_scene_node_set_enabled(&U.items[i].sb->node, U.ek < 0.001);
 	struct wlr_scene_buffer *fixed[2] = { U.hotseat, U.indicator };
 	for (int k = 0; k < 2; k++) if (fixed[k]) {
 		struct wlr_box b = k == 0 ? U.hs_box : (struct wlr_box){ 0, 0, G.W, TOP_H };
@@ -2515,11 +2539,13 @@ void ui_apply(void) {
 		else { wlr_scene_buffer_set_dest_size(fixed[k], 0, 0); wlr_scene_node_set_position(&fixed[k]->node, b.x, b.y); }
 		wlr_scene_buffer_set_opacity(fixed[k], ha);
 	}
+	ed_apply();
 	double dz = 0.9 + 0.1 * dp, dty = 150 * (1 - dp);
 	int dh = G.H - BAR_H - U.dgrid_y - 30;
 	for (int p = 0; p < U.dpages; p++) if (U.drawer_pages[p]) {
 		double px = p * G.W + U.drawer_off;
 		if (zoom) { wlr_scene_buffer_set_dest_size(U.drawer_pages[p], G.W * dz, dh * dz); wlr_scene_node_set_position(&U.drawer_pages[p]->node, px + G.W * (1 - dz) / 2, U.dgrid_y + dty + dh * (1 - dz) / 2); }
+		else if (U.pz > 0.001) { double pk = 1 - 0.2 * U.pz; wlr_scene_buffer_set_dest_size(U.drawer_pages[p], G.W * pk, dh * pk); wlr_scene_node_set_position(&U.drawer_pages[p]->node, px + G.W * (1 - pk) / 2, U.dgrid_y + dh * (1 - pk) / 2); }
 		else { wlr_scene_buffer_set_dest_size(U.drawer_pages[p], 0, 0); wlr_scene_node_set_position(&U.drawer_pages[p]->node, (int)px, U.dgrid_y); }
 		wlr_scene_buffer_set_opacity(U.drawer_pages[p], dp);
 	}
@@ -2581,7 +2607,7 @@ void ui_apply(void) {
 	if (U.menu) wlr_scene_node_set_enabled(&U.menu->node, U.ov == OV_MENU);
 	if (U.power) wlr_scene_node_set_enabled(&U.power->node, U.ov == OV_POWER);
 	if (U.vol) wlr_scene_node_set_enabled(&U.vol->node, U.ov == OV_VOL);
-	if (U.ov == OV_POWER) { wlr_scene_node_set_enabled(&U.dim->node, true); float dc2[4] = { 0, 0, 0, 0.45 }; wlr_scene_rect_set_color(U.dim, dc2); }
+	if (pw_top) { wlr_scene_node_set_enabled(&pw_top->node, U.ov == OV_POWER); if (U.ov == OV_POWER) wlr_scene_node_raise_to_top(&pw_top->node); }
 	hz_apply();
 	sfade_apply();
 	gsw_apply();
@@ -2596,6 +2622,8 @@ static void overlay_close(void) {
 	ui_apply(); schedule_frame();
 }
 bool ui_overlay_open(void) { return U.ov != OV_NONE; }
+bool ui_power_open(void) { return U.ov == OV_POWER; }
+void ui_power_close(void) { if (U.ov == OV_POWER) overlay_close(); }
 void ui_set_mode(enum mode m) {
 	G.mode = m;
 	if (m != MODE_APP && osk_visible()) osk_show(false);    /* home, recents, lock: the keyboard goes away with the app */
@@ -2757,7 +2785,14 @@ void ui_go_home(void) {
 	if (U.ov != OV_NONE) overlay_close();
 	resize_end();
 	if (G.mode == MODE_DRAWER) { drawer_open(false); return; }
-	if (U.splash) { U.splash = false; U.pending = NULL; tween(&U.cb.a, 0, 180, home_done, NULL); ui_set_mode(MODE_HOME); return; }
+	if (U.splash) {
+		/* home while the app is still opening (before its window was drawn): the opening animation is stopped
+		 * completely; its "done" steps would otherwise never run and the home items stay hidden (only the wallpaper) */
+		U.splash = false; U.pending = NULL; U.ou_wait = NULL;
+		tween_stop(&U.cb_t); tween_stop(&U.cb.x); tween_stop(&U.cb.y); tween_stop(&U.cb.w); tween_stop(&U.cb.h);
+		if (U.hz_on) { tween_stop(&U.hz_a); tween_stop(&U.hz_s); U.hz_open_done = U.hz_after = NULL; U.hz_s = 1; U.hz_a = 1; hz_end(NULL); }
+		tween(&U.cb.a, 0, 180, home_done, NULL); ui_set_mode(MODE_HOME); return;
+	}
 	if (G.mode == MODE_APP) {
 		struct view *v = view_active();
 		if (v) {
@@ -2831,6 +2866,7 @@ static void panel_open(void) {
 	panel_draw();
 	U.ov = OV_PANEL;
 	wlr_scene_node_raise_to_top(&U.panel->node);
+	if (U.bar) wlr_scene_node_raise_to_top(&U.bar->node);   /* the panel slides out from under the bar (Android 4 tablet) */
 	tween(&U.panel_p, 1, 220, NULL, NULL);
 	sound_play("tray_open");
 	run_cmd("nmcli -t -f WIFI radio", panel_states_done, NULL);
@@ -3067,16 +3103,12 @@ static void menu_tap(int i) {
 }
 
 /* ================================================================== touch */
-static void sample(double x, double y) {
-	if (g.ns == 8) { memmove(g.s, g.s + 1, 7 * sizeof g.s[0]); g.ns = 7; }
-	g.s[g.ns++] = (struct sample){ now_ms(), x, y };
-}
+/* the speed of a flick: Android 4's VelocityTracker itself (lsq2, tw_aosp_scroll.h) on the touch's own time stamps;
+ * px per ms for the shell's gestures */
+static double up_t;
+static void sample(double x, double y, uint32_t t) { aosp_vt_add(&g.vt, t, (float)x, (float)y); }
 static void velocity(double *vx, double *vy) {
-	*vx = *vy = 0; if (g.ns < 2) return;
-	struct sample *a = &g.s[g.ns - 1], *b = &g.s[0];
-	for (int i = g.ns - 2; i >= 0; i--) { b = &g.s[i]; if (a->t - b->t > 60) break; }
-	double dt = a->t - b->t; if (dt < 1 || now_ms() - a->t > 80) return;
-	*vx = (a->x - b->x) / dt; *vy = (a->y - b->y) / dt;
+	float fx, fy; aosp_vt_velocity(&g.vt, &fx, &fy); *vx = fx / 1000.0; *vy = fy / 1000.0;
 }
 static int home_item_at(double x, double y) {
 	for (int i = U.nitems - 1; i >= 0; i--) {
@@ -3172,6 +3204,87 @@ static int bulge_step(void *d) {
 	return 0;
 }
 
+/* ------------------------------------------------------------------ TouchWiz edit mode (SecLauncher2, the user's photo)
+ * home_editbar_bg_normal across the top with home_ic_create_folder / create_page / info / ic_delete, a focus glow
+ * (home_editbar_bg_*_focus) under the item held over one; the page dots below; the page at 70 % under them */
+#define ED_BAR 60
+static const double ed_cx[4] = { 182 / 1024.0, 398 / 1024.0, 643 / 1024.0, 844 / 1024.0 };
+static bool ed_available(void) { return tw_img("ics-launcher2/land/home_editbar_bg_normal") != NULL; }
+static double ed_top(void) { return ED_BAR + 40; }
+static double ed_scale(void) {
+	double ph = (G.H - BAR_H) - U.grid_y, av = (G.H - BAR_H - 8) - ed_top();
+	double k = ph > 0 ? av / ph : 0.7; return k > 0.7 ? 0.7 : k < 0.4 ? 0.4 : k;
+}
+/* a point of the current page (screen coordinates at full size) -> where it is drawn now */
+static void ed_map(double x, double y, double *X, double *Y) {
+	double ke = ed_scale(), e = U.ek;
+	double xe = G.W / 2.0 + (x - G.W / 2.0) * ke, ye = ed_top() + (y - U.grid_y) * ke;
+	*X = x + (xe - x) * e; *Y = y + (ye - y) * e;
+}
+static double ed_k(void) { return 1 - (1 - ed_scale()) * U.ek; }
+static void ed_unmap(double X, double Y, double *x, double *y) {   /* the inverse of ed_map */
+	double ke = ed_scale(), e = U.ek, k = 1 - (1 - ke) * e;
+	*x = (X - e * (1 - ke) * G.W / 2.0) / k;
+	*y = (Y - e * (ed_top() - ke * U.grid_y)) / k;
+}
+static int ed_slot(double x, double y) {
+	if (y >= ED_BAR + 6) return -1;
+	double f = x / G.W;
+	return f < (ed_cx[0] + ed_cx[1]) / 2 ? 0 : f < (ed_cx[1] + ed_cx[2]) / 2 ? 1 : f < (ed_cx[2] + ed_cx[3]) / 2 ? 2 : 3;
+}
+static bool ed_slot_ok(int i) {
+	bool app = U.drag >= 0 && U.drag < U.nitems && U.items[U.drag].type == IT_APP;
+	return i == 3 || (i == 1 && U.pages < 9) || (i == 2 && app);   /* folders: not yet */
+}
+static void editbar_draw(void) {
+	int w = G.W, h = ED_BAR + 40;
+	PAINT(U.editbar, G.t_ui, w, h, 0, 0, {
+		tw_fill(cr, "ics-launcher2/land/home_editbar_bg_normal", 0, 0, w, ED_BAR);
+		static const char *glow[4] = { "folder", "page", "info", "delete" };
+		if (U.ed_hot >= 0 && ed_slot_ok(U.ed_hot)) { char n[96]; snprintf(n, sizeof n, "ics-launcher2/land/home_editbar_bg_%s_focus", glow[U.ed_hot]); tw_fill(cr, n, 0, 0, w, ED_BAR); }
+		static const char *ic[4] = { "ics-launcher2/home_ic_create_folder", "ics-launcher2/home_ic_create_page", "ics-launcher2/home_ic_info", "ics-launcher2/ic_delete" };
+		for (int i = 0; i < 4; i++) {
+			char n[96]; snprintf(n, sizeof n, "%s_%s", ic[i], !ed_slot_ok(i) ? "disable" : U.ed_hot == i ? "focus" : "normal");
+			cairo_surface_t *im = tw_img(n); if (!im) continue;
+			double iw = cairo_image_surface_get_width(im), ih = cairo_image_surface_get_height(im);
+			tw_put(cr, n, w * ed_cx[i] - iw / 2, ED_BAR / 2.0 - ih / 2);
+		}
+		dots(cr, w / 2.0, ED_BAR + 20, U.pages, U.page);
+	});
+	wlr_scene_node_raise_to_top(&U.editbar->node);
+	if (U.dragbuf) wlr_scene_node_raise_to_top(&U.dragbuf->node);
+}
+static void drag_place(void) {   /* the lifted item under the finger, at the size of the page now */
+	if (!U.dragbuf) return;
+	double k = U.ed_tw ? ed_k() : 1, s = 1.08 * k;
+	wlr_scene_buffer_set_dest_size(U.dragbuf, U.dw * s < 1 ? 1 : U.dw * s, U.dh * s < 1 ? 1 : U.dh * s);
+	wlr_scene_node_set_position(&U.dragbuf->node, U.dfx - U.drag_ox * s, U.dfy - U.drag_oy * s);
+}
+static void ed_apply(void) {   /* ui_apply: the edit bar, the page panel and the lifted item follow ek */
+	bool on = U.ek > 0.001;
+	if (U.editbar) { wlr_scene_node_set_enabled(&U.editbar->node, on); wlr_scene_buffer_set_opacity(U.editbar, U.ek); }
+	if (on && !U.edpanel) { float c[4] = { 0 }; U.edpanel = wlr_scene_rect_create(U.home, 1, 1, c); }
+	if (U.edpanel) {
+		wlr_scene_node_set_enabled(&U.edpanel->node, on);
+		if (on) {
+			double x0, y0, x1, y1; ed_map(0, U.grid_y, &x0, &y0); ed_map(G.W, G.H - BAR_H, &x1, &y1);
+			wlr_scene_rect_set_size(U.edpanel, x1 - x0, y1 - y0); wlr_scene_node_set_position(&U.edpanel->node, x0, y0);
+			float a = 0.12 * U.ek, c[4] = { a, a, a, a }; wlr_scene_rect_set_color(U.edpanel, c);
+			wlr_scene_node_lower_to_bottom(&U.edpanel->node);
+		}
+	}
+	if (U.indicator && U.ek > 0) wlr_scene_buffer_set_opacity(U.indicator, 1 - U.ek);
+	if (U.hotseat && U.ek > 0) wlr_scene_buffer_set_opacity(U.hotseat, 1 - U.ek);
+	drag_place();
+}
+static void ed_closed(void *d) { if (U.editbar) wlr_scene_node_set_enabled(&U.editbar->node, false); U.ed_tw = false; ui_apply(); }
+static void ed_end(void) { if (U.ed_tw) tween(&U.ek, 0, 220, ed_closed, NULL); }
+static bool ed_free_cell(int page, struct hitem *it, int *c, int *r) {
+	for (int rr = 0; rr + it->h <= U.rows; rr++) for (int cc = 0; cc + it->w <= U.cols; cc++)
+		if (cell_free(page, cc, rr, it->w, it->h, U.drag)) { *c = cc; *r = rr; return true; }
+	return false;
+}
+
 /* ------------------------------------------------------------------ drag and drop (touch and hold an item) */
 static void drag_start(int i, double x, double y) {
 	struct hitem *it = &U.items[i];
@@ -3192,8 +3305,12 @@ static void drag_start(int i, double x, double y) {
 	if (it->sb) wlr_scene_node_set_enabled(&it->sb->node, false);
 	if (!U.drop_rect) { float c[4] = { 0.2 * 0.35, 0.71 * 0.35, 0.9 * 0.35, 0.35 }; U.drop_rect = wlr_scene_rect_create(G.t_home, 1, 1, c); }
 	wlr_scene_node_set_enabled(&U.drop_rect->node, false);
-	U.over_remove = U.over_uninst = false; U.lid = 0; removebar_draw(false);
-	wlr_scene_node_set_enabled(&U.removebar->node, true);
+	U.over_remove = U.over_uninst = false; U.lid = 0;
+	U.dw = b.width; U.dh = b.height; U.dfx = x; U.dfy = y;
+	U.ed_tw = ed_available() && U.drop_hs < 0 && U.drag_from_hs < 0;
+	if (U.ed_tw) {         /* TouchWiz: the page shrinks under the edit bar */
+		U.ed_hot = -1; tween_stop(&U.ek); editbar_draw(); tween(&U.ek, 1, 250, NULL, NULL);
+	} else { removebar_draw(false); wlr_scene_node_set_enabled(&U.removebar->node, true); }
 	wlr_scene_node_raise_to_top(&U.dragbuf->node);
 	U.edge_since = 0;
 	if (U.drag_from_hs >= 0) draw_hotseat();
@@ -3201,6 +3318,36 @@ static void drag_start(int i, double x, double y) {
 static void drag_move(double x, double y) {
 	struct hitem *it = &U.items[U.drag];
 	double nx = x - U.drag_ox, ny = y - U.drag_oy;
+	U.dfx = x; U.dfy = y;
+	if (U.ed_tw) {
+		drag_place();
+		double k = ed_k(); ed_unmap(x - U.drag_ox * k, y - U.drag_oy * k, &nx, &ny);
+		int hot = ed_slot(x, y);
+		if (hot != U.ed_hot) { U.ed_hot = hot; editbar_draw(); }
+		U.over_remove = hot == 3; U.over_uninst = false;
+		/* hold beside the small page: the page before / after it */
+		double pl = G.W * (1 - ed_scale()) / 2;
+		if (hot < 0 && (x < pl || x > G.W - pl)) {
+			if (!U.edge_since) U.edge_since = now_ms();
+			else if (now_ms() - U.edge_since > 600) {
+				int p = U.page + (x < pl ? -1 : 1);
+				if (p >= 0 && p < U.pages) { U.page = p; tween_stop(&U.home_off); U.home_off = -p * G.W; draw_indicator(); editbar_draw(); ui_apply(); sound_play("touch"); }
+				U.edge_since = now_ms();
+			}
+		} else U.edge_since = 0;
+		int c = (int)floor((nx - 4) / U.cell_w + 0.5), r = (int)floor((ny - U.grid_y) / U.cell_h + 0.5);
+		U.drop_col = c; U.drop_row = r; U.drop_hs = -1;
+		U.drop_ok = hot < 0 && cell_free(U.page, c, r, it->w, it->h, U.drag);
+		wlr_scene_node_set_enabled(&U.drop_buf->node, U.drop_ok);
+		if (U.drop_ok) {
+			double X, Y; ed_map(4 + c * U.cell_w, U.grid_y + r * U.cell_h, &X, &Y); double kk = ed_k();
+			wlr_scene_buffer_set_dest_size(U.drop_buf, it->w * U.cell_w * kk, it->h * U.cell_h * kk);
+			wlr_scene_node_set_position(&U.drop_buf->node, X, Y);
+			wlr_scene_node_raise_to_top(&U.drop_buf->node);
+		}
+		return;
+	}
+	wlr_scene_buffer_set_dest_size(U.drop_buf, 0, 0);
 	wlr_scene_node_set_position(&U.dragbuf->node, nx - U.drag_ox * 0.08, ny - U.drag_oy * 0.08);
 	bool rm = y < DRAG_H, un = rm && it->type == IT_APP && x > G.W * 0.62;
 	if (rm != U.over_remove || un != U.over_uninst) {
@@ -3240,6 +3387,39 @@ static void drag_move(double x, double y) {
 static void drag_end(void) {
 	struct hitem *it = &U.items[U.drag];
 	int resize_after = -1;
+	if (U.ed_tw && U.ed_hot >= 0 && U.ed_hot != 3) {   /* dropped on Create folder / Add page / App info */
+		int hot = U.ed_hot; U.ed_hot = -1;
+		if (hot == 1 && ed_slot_ok(1)) {   /* a new page at the end, the item on it */
+			U.pages++; char v[8]; snprintf(v, sizeof v, "%d", U.pages); cfg_set("home_pages", v);
+			int np = U.pages - 1; draw_pages();
+			it = &U.items[U.drag]; int c = 0, r = 0;
+			if (ed_free_cell(np, it, &c, &r)) { it->page = np; it->col = c; it->row = r; }
+			U.page = np; tween_stop(&U.home_off); U.home_off = -np * G.W;
+			sound_play("touch");
+		} else if (hot == 2 && ed_slot_ok(2)) {   /* App info: Settings > Apps for this app; the item stays */
+			struct app *st = app_find("goya-settings");
+			char c[300]; if (st && !strchr(it->val, '\'')) { snprintf(c, sizeof c, "goya-settings appinfo '%s'", it->val); launch_ex(st, centre_box(), c); }
+		}
+		U.drop_ok = false; U.over_remove = false;
+		if (it->sb) wlr_scene_node_set_enabled(&it->sb->node, true);
+		U.drag = -1; U.drag_new = false; U.drag_from_hs = -1;
+		if (U.dragbuf) { wlr_scene_node_destroy(&U.dragbuf->node); U.dragbuf = NULL; }
+		if (U.drop_buf) wlr_scene_node_set_enabled(&U.drop_buf->node, false);
+		home_save(); draw_pages(); draw_hotseat(); draw_indicator(); ed_end(); ui_apply();
+		return;
+	}
+	if (U.ed_tw && U.over_remove) {   /* Remove: no trash can animation in this look, the bar closes with the page */
+		if (it->sb) wlr_scene_node_destroy(&it->sb->node);
+		memmove(&U.items[U.drag], &U.items[U.drag + 1], (U.nitems - U.drag - 1) * sizeof U.items[0]);
+		U.nitems--; sound_play("touch");
+		ui_toast(U.drag_new ? "Cancelled" : "Removed from Home screen");
+		U.over_remove = false; U.drop_ok = false; U.drag_new = false;
+		U.drag = -1; U.drag_from_hs = -1;
+		if (U.dragbuf) { wlr_scene_node_destroy(&U.dragbuf->node); U.dragbuf = NULL; }
+		if (U.drop_buf) wlr_scene_node_set_enabled(&U.drop_buf->node, false);
+		home_save(); draw_pages(); draw_hotseat(); ed_end(); ui_apply();
+		return;
+	}
 	if (U.over_remove && U.over_uninst) {
 		char c[300]; snprintf(c, sizeof c, "goya-settings uninstall '%s'", it->val);
 		bool ok_id = !strchr(it->val, '\'');
@@ -3289,6 +3469,7 @@ static void drag_end(void) {
 	if (U.removebar && !U.over_remove) wlr_scene_node_set_enabled(&U.removebar->node, false);
 	home_save();
 	draw_pages(); draw_hotseat();
+	if (U.ed_tw) { if (U.drop_buf) wlr_scene_buffer_set_dest_size(U.drop_buf, 0, 0); ed_end(); }
 	if (resize_after >= 0) resize_start(resize_after);
 	ui_apply();
 }
@@ -3575,15 +3756,16 @@ static void gsw_end(double vx) {
 }
 
 bool ui_touch_down(int id, double x, double y, uint32_t t) {
-	if (lock_active()) { g.id = id; g.kind = T_EAT; lock_touch_down(x, y); return true; }
-	if (G.setup) return false;            /* first-boot setup: no bar, edges or gestures, only the setup window */
+	bool pw = U.ov == OV_POWER && (lock_active() || G.setup);   /* Device options over the lock screen / setup */
+	if (lock_active() && !pw) { g.id = id; g.kind = T_EAT; lock_touch_down(x, y); return true; }
+	if (G.setup && !pw) return false;            /* first-boot setup: no bar, edges or gestures, only the setup window */
 	if (g.kind != T_NONE) return id != g.id ? (G.mode != MODE_APP || U.ov != OV_NONE) : true;
-	memset(&g.s, 0, sizeof g.s);
-	g.id = id; g.sx = g.x = x; g.sy = g.y = y; g.t0 = now_ms(); g.ns = 0; g.moved = g.paging = g.long_fired = false;
+	g.id = id; g.sx = g.x = x; g.sy = g.y = y; g.t0 = now_ms(); aosp_vt_clear(&g.vt); g.moved = g.paging = g.long_fired = false;
 	g.hit = -1; g.bar_btn = -1; g.rec = -1;
-	sample(x, y);
+	sample(x, y, t);
 	if (!g.long_timer) g.long_timer = wl_event_loop_add_timer(G.loop, long_press, NULL);
 	DBG("touch down %.0f,%.0f mode=%d ov=%d", x, y, G.mode, U.ov);
+	if (pw) { g.kind = T_POWER; g.hit = power_hit(x, y); power_draw(); schedule_frame(); return true; }
 
 	if (gestures_on() && U.ov == OV_NONE && (x < GEDGE || x > G.W - GEDGE) && y < G.H - BAR_H && y > 24 && g.kind == T_NONE && !U.splash) {
 		g.kind = T_GBACK; return true;                          /* in from the edge: Back */
@@ -3676,16 +3858,17 @@ bool ui_touch_down(int id, double x, double y, uint32_t t) {
 }
 
 void ui_touch_motion(int id, double x, double y, uint32_t t) {
-	if (lock_active()) { if (id == g.id) lock_touch_motion(x, y); return; }
+	if (lock_active() && g.kind != T_POWER) { if (id == g.id) lock_touch_motion(x, y); return; }
 	if (id != g.id || g.kind == T_NONE) return;
 	double dx = x - g.sx, dy = y - g.sy;
-	g.x = x; g.y = y; sample(x, y);
+	g.x = x; g.y = y; sample(x, y, t);
 	if (!g.moved && (fabs(dx) > 14 || fabs(dy) > 14)) {
 		g.moved = true;
 		if (g.kind != T_DRAG) wl_event_source_timer_update(g.long_timer, 0);
 		press_icon(NULL, (struct wlr_box){ 0 });
 		if (g.kind == T_HOME) press_item(g.hit, false);
 		if (g.kind == T_HOME || g.kind == T_DRAWER) g.paging = fabs(dx) > fabs(dy);
+		if (g.paging) tween(&U.pz, 1, 180, NULL, NULL);   /* TouchWiz: the pages zoom out under the finger */
 		if (g.kind == T_BAR) draw_bar();
 		if (g.kind == T_PANEL && g.hit >= 0 && g.hit < 5) panel_draw();
 	}
@@ -3801,13 +3984,14 @@ static void widget_tap(struct hitem *it, struct wlr_box b) {
 }
 
 void ui_touch_up(int id, uint32_t t) {
-	if (lock_active()) { if (id == g.id) { lock_touch_up(); g.kind = T_NONE; } return; }
+	if (lock_active() && g.kind != T_POWER) { if (id == g.id) { lock_touch_up(); g.kind = T_NONE; } return; }
 	if (id != g.id || g.kind == T_NONE) return;
 	wl_event_source_timer_update(g.long_timer, 0);
-	double vx, vy; velocity(&vx, &vy);
+	up_t = t; double vx, vy; velocity(&vx, &vy);
 	double dx = g.x - g.sx;
 	bool tap = !g.moved && !g.long_fired;
 	enum tk k = g.kind; g.kind = T_NONE;
+	if (U.pz > 0.001 && !g.paging) tween(&U.pz, 0, 200, NULL, NULL);
 	if (k == T_GUP) { gup_end(vy); draw_bar(); schedule_frame(); return; }
 	if (k == T_GSW) { gsw_end(vx); draw_bar(); schedule_frame(); return; }
 	if (k == T_GBACK) {
@@ -3847,8 +4031,9 @@ void ui_touch_up(int id, uint32_t t) {
 		break;
 	case T_POWER:
 		if (!tap) { power_draw(); break; }
-		if (g.hit == -2) { overlay_close(); if (G.mode == MODE_APP) ui_set_mode(MODE_APP); }
+		if (g.hit == -2) { overlay_close(); if (G.mode == MODE_APP && !lock_active() && !G.setup) ui_set_mode(MODE_APP); }
 		else if (g.hit >= 0) power_tap(g.hit);
+		schedule_frame();
 		break;
 	case T_VOL:
 		vol_keep();
@@ -3987,7 +4172,7 @@ void ui_touch_up(int id, uint32_t t) {
 			if (p < 0) p = 0;
 			if (p >= U.pages) p = U.pages - 1;
 			U.page = p;
-			tween(&U.home_off, -p * G.W, 250, NULL, NULL);
+			tween(&U.home_off, -p * G.W, 250, NULL, NULL); tween(&U.pz, 0, 300, NULL, NULL);
 			draw_indicator(); draw_page(p);
 			break;
 		}
@@ -4015,7 +4200,7 @@ void ui_touch_up(int id, uint32_t t) {
 			if (p < 0) p = 0;
 			if (p >= U.dpages) p = U.dpages - 1;
 			U.dpage = p;
-			tween(&U.drawer_off, -p * G.W, 250, NULL, NULL);
+			tween(&U.drawer_off, -p * G.W, 250, NULL, NULL); tween(&U.pz, 0, 300, NULL, NULL);
 			PAINT(U.drawer_dots, U.drawer, G.W, 24, 0, G.H - BAR_H - 28, { if (U.dpages > 1) dots(cr, G.W / 2.0, 12, U.dpages, U.dpage); });
 			break;
 		}

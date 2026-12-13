@@ -196,7 +196,13 @@ static cairo_surface_t *sym_cached(const char *icon, int px, uint32_t col) {
 	if (!e->tried) { e->tried = true; e->s = sym_load(icon, px, col); }
 	return e->s;
 }
+static bool tw_sym_(cairo_t *cr, const char *icon, tw_rect r, uint32_t color);
+static bool keep_dir(const char *n);
 bool tw_sym(cairo_t *cr, const char *icon, tw_rect r, uint32_t color) {
+	if (!keep_dir(icon)) return tw_sym_(cr, icon, r, color);
+	cairo_save(cr); tw_unflip(cr, r.x, r.w); bool ok = tw_sym_(cr, icon, r, color); cairo_restore(cr); return ok;
+}
+static bool tw_sym_(cairo_t *cr, const char *icon, tw_rect r, uint32_t color) {
 	/* GNOME draws its symbolic icons at 16 px, Breeze its toolbar icons at 22 px; only a big empty-state picture is drawn big */
 	int px = (int)fmin(r.w, r.h); if (px < 8) return false;
 	if (px <= 56) px = tw__flavor == 1 ? (px >= 22 ? 22 : 16) : (px > 40 ? 20 : 16); else px = (int)fmin(px, 96);
@@ -208,7 +214,12 @@ bool tw_sym(cairo_t *cr, const char *icon, tw_rect r, uint32_t color) {
 static const char *full_dirs[][2] = { { "/usr/share/icons/breeze/places/64", "" }, { "/usr/share/icons/breeze/mimetypes/64", "" }, { "/usr/share/icons/breeze/devices/64", "" },
 	{ "/usr/share/icons/Adwaita/scalable/places", "" }, { "/usr/share/icons/Adwaita/scalable/mimetypes", "" }, { "/usr/share/icons/Adwaita/scalable/devices", "" },
 	{ "/usr/share/icons/Adwaita/scalable/apps", "" }, { "/usr/share/icons/hicolor/scalable/apps", "" } };
+static bool tw_theme_icon_(cairo_t *cr, const char *icon, tw_rect r);
 bool tw_theme_icon(cairo_t *cr, const char *icon, tw_rect r) {
+	if (!keep_dir(icon)) return tw_theme_icon_(cr, icon, r);
+	cairo_save(cr); tw_unflip(cr, r.x, r.w); bool ok = tw_theme_icon_(cr, icon, r); cairo_restore(cr); return ok;
+}
+static bool tw_theme_icon_(cairo_t *cr, const char *icon, tw_rect r) {
 	int px = (int)fmin(r.w, r.h); if (px < 8) return false;
 	char key[220]; snprintf(key, sizeof key, "F%d%d%s", px, tw__flavor, icon);
 	struct pic *e = slot(key);
@@ -276,9 +287,16 @@ cairo_surface_t *tw_img(const char *name) { return get(name)->s; }
 int tw_img_w(const char *name) { cairo_surface_t *s = tw_img(name); return s ? cairo_image_surface_get_width(s) : 0; }
 int tw_img_h(const char *name) { cairo_surface_t *s = tw_img(name); return s ? cairo_image_surface_get_height(s) : 0; }
 
+/* a mirrored layout keeps pictures as they are, except the ones that point a way (back, next, arrows), as Android's
+ * autoMirrored drawables */
+static bool points_a_way(const char *n) { return n && (strstr(n, "back") || strstr(n, "arrow") || strstr(n, "_next") || strstr(n, "_prev") || strstr(n, "forward") || strstr(n, "expander") || strstr(n, "navigate")); }
+static bool keep_dir(const char *n) { return tw__rtl && !tw__unflipped && !points_a_way(n); }
 bool tw_pic(cairo_t *cr, const char *name, double x, double y) {
 	cairo_surface_t *s = tw_img(name); if (!s) return false;
-	cairo_set_source_surface(cr, s, round(x), round(y)); cairo_paint(cr); return true;
+	if (keep_dir(name)) { cairo_save(cr); tw_unflip(cr, round(x), cairo_image_surface_get_width(s)); }
+	cairo_set_source_surface(cr, s, round(x), round(y)); cairo_paint(cr);
+	if (keep_dir(name)) cairo_restore(cr);
+	return true;
 }
 bool tw_pic_fill(cairo_t *cr, const char *name, tw_rect r) {
 	cairo_surface_t *s = tw_img(name); if (!s) return false;
@@ -287,7 +305,12 @@ bool tw_pic_fill(cairo_t *cr, const char *name, tw_rect r) {
 	cairo_set_source_surface(cr, s, 0, 0); cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD); cairo_paint(cr); cairo_restore(cr);
 	return true;
 }
+static bool tw_pic_fit_(cairo_t *cr, const char *name, tw_rect r);
 bool tw_pic_fit(cairo_t *cr, const char *name, tw_rect r) {
+	if (!keep_dir(name)) return tw_pic_fit_(cr, name, r);
+	cairo_save(cr); tw_unflip(cr, r.x, r.w); bool ok = tw_pic_fit_(cr, name, r); cairo_restore(cr); return ok;
+}
+static bool tw_pic_fit_(cairo_t *cr, const char *name, tw_rect r) {
 	cairo_surface_t *s = tw_img(name); if (!s) return false;
 	double w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s), k = fmin(1.0, fmin(r.w / w, r.h / h));
 	if (k >= 1) { cairo_set_source_surface(cr, s, round(r.x + (r.w - w) / 2), round(r.y + (r.h - h) / 2)); cairo_paint(cr); return true; }
@@ -363,14 +386,23 @@ PangoLayout *tw__layout(const char *s, double size, int flags, double w) {
 	pango_layout_set_auto_dir(ly, TRUE);
 	return ly;
 }
+int tw__unflipped;   /* > 0: inside a part already drawn in its own direction (a text field) */
 double tw_text(cairo_t *cr, const char *s, tw_rect r, double size, uint32_t color, int flags) {
 	if (!s || !*s) return 0;
+	s = tw_tr(s);
+	bool mir = tw__rtl && !tw__unflipped;
 	PangoLayout *ly = layout(s, size, flags, r.w);
+	if (mir) {   /* the mirrored layout: the text reads from its start side, which is now the right */
+		pango_layout_set_auto_dir(ly, FALSE);
+		PangoContext *pc = pango_layout_get_context(ly); pango_context_set_base_dir(pc, PANGO_DIRECTION_RTL); pango_layout_context_changed(ly);
+		if (r.w > 0) pango_layout_set_alignment(ly, (flags & 3) == TW_CENTER ? PANGO_ALIGN_CENTER : (flags & 3) == TW_RIGHT ? PANGO_ALIGN_LEFT : PANGO_ALIGN_RIGHT);
+	}
 	pango_cairo_update_context(cr, pctx);
 	int lw, lh; pango_layout_get_pixel_size(ly, &lw, &lh);
 	double y = r.y;
 	if (flags & TW_MIDDLE) y = r.y + (r.h - lh) / 2;
 	cairo_save(cr);
+	if (mir) tw_unflip(cr, r.x, r.w > 0 ? r.w : lw);
 	if (r.h > 0 && (flags & TW_WRAP)) { cairo_rectangle(cr, r.x - 2, r.y, r.w + 4, r.h); cairo_clip(cr); }
 	tw_rgb(cr, color); cairo_move_to(cr, round(r.x), round(y)); pango_cairo_show_layout(cr, ly);
 	cairo_restore(cr);
@@ -378,6 +410,7 @@ double tw_text(cairo_t *cr, const char *s, tw_rect r, double size, uint32_t colo
 	return lh;
 }
 double tw_text_w(const char *s, double size, int flags) {
+	s = tw_tr(s);
 	PangoLayout *ly = layout(s, size, flags, 0); int w, h; pango_layout_get_pixel_size(ly, &w, &h); g_object_unref(ly); return w;
 }
 /* where the caret stands before byte idx (Arabic, Hebrew: the text runs right to left, the caret goes with it) */
@@ -398,6 +431,7 @@ bool tw_text_rtl(const char *s) {   /* the first strong letter decides (what pan
 	return false;
 }
 double tw_text_h(const char *s, double w, double size, int flags) {
+	s = tw_tr(s);
 	PangoLayout *ly = layout(s, size, flags | TW_WRAP, w); int lw, h; pango_layout_get_pixel_size(ly, &lw, &h); g_object_unref(ly); return h;
 }
 

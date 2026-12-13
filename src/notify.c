@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <signal.h>
+#include <sys/stat.h>
 #include <gio/gio.h>
 
 struct notif notifs[MAX_NOTIF];
@@ -178,7 +181,53 @@ static int on_mpipe(int fd, uint32_t mask, void *data) {
 	media_pick();
 	return 0;
 }
+/* the players' state files (tw_media.c), for a player the bus did not bring (another bus, no bus): every second */
+static struct wl_event_source *mfile_timer;
+static int mfile_scan(void *d) {
+	const char *rd = getenv("XDG_RUNTIME_DIR");
+	DIR *dir = rd ? opendir(rd) : NULL;
+	bool seen[6] = { 0 }; bool changed = false;
+	if (dir) {
+		struct dirent *e;
+		while ((e = readdir(dir))) {
+			int pid; char extra;
+			if (sscanf(e->d_name, "tabwiz-media-%d%c", &pid, &extra) != 1) continue;
+			char path[512]; snprintf(path, sizeof path, "%s/%s", rd, e->d_name);
+			if (kill(pid, 0) < 0) { unlink(path); continue; }
+			char inst[32]; snprintf(inst, sizeof inst, ".instance%d", pid);
+			bool onbus = false;
+			for (int i = 0; i < npl; i++) { size_t l = strlen(PL[i].name), k = strlen(inst); if (l > k && !strcmp(PL[i].name + l - k, inst)) onbus = true; }
+			if (onbus) continue;
+			FILE *f = fopen(path, "r"); if (!f) continue;
+			struct mp m = { 0 }; char line[420]; int pv = 0, nx = 0;
+			snprintf(m.name, sizeof m.name, "file:%d", pid);
+			char *dst[5] = { m.title, m.artist, m.art, m.ident, m.desktop }; size_t sz[5] = { sizeof m.title, sizeof m.artist, sizeof m.art, sizeof m.ident, sizeof m.desktop };
+			if (fgets(line, sizeof line, f)) m.state = atoi(line);
+			for (int i = 0; i < 5; i++) if (fgets(line, sizeof line, f)) { line[strcspn(line, "\n")] = 0; snprintf(dst[i], sz[i], "%s", line); }
+			if (fgets(line, sizeof line, f)) sscanf(line, "%d %d", &pv, &nx);
+			fclose(f);
+			m.prev = pv; m.next = nx;
+			int k = -1; for (int i = 0; i < npl; i++) if (!strcmp(PL[i].name, m.name)) k = i;
+			bool isnew = k < 0;
+			if (k < 0) { if (npl == 6) continue; k = npl++; }
+			if (isnew || PL[k].state != m.state || strcmp(PL[k].title, m.title) || strcmp(PL[k].art, m.art)) changed = true;
+			m.t = isnew || PL[k].state != m.state || strcmp(PL[k].title, m.title) || m.state == 1 ? now_ms() : PL[k].t;
+			PL[k] = m; seen[k] = true;
+		}
+		closedir(dir);
+	}
+	for (int i = npl - 1; i >= 0; i--) if (!strncmp(PL[i].name, "file:", 5) && !seen[i]) { PL[i] = PL[--npl]; seen[i] = seen[npl]; changed = true; }
+	if (changed) media_pick();
+	wl_event_source_timer_update(mfile_timer, 1000);
+	return 0;
+}
 void media_cmd(const char *method) {   /* any thread: GDBus is thread safe */
+	if (MEDIA.on && !strncmp(MEDIA.player, "file:", 5)) {   /* a player without the bus: its command file */
+		const char *rd = getenv("XDG_RUNTIME_DIR"); char path[300];
+		snprintf(path, sizeof path, "%s/tabwiz-media-%s.cmd", rd ? rd : "/tmp", MEDIA.player + 5);
+		FILE *f = fopen(path, "w"); if (f) { fprintf(f, "%s\n", method); fclose(f); }
+		return;
+	}
 	if (!conn || !MEDIA.on) return;
 	g_dbus_connection_call(conn, MEDIA.player, "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", method, NULL, NULL, 0, 2000, NULL, NULL, NULL);
 }
@@ -253,6 +302,8 @@ void notify_init(void) {
 	if (pipe2(pipefd, O_CLOEXEC | O_NONBLOCK) < 0) return;
 	if (pipe2(mpipe, O_CLOEXEC | O_NONBLOCK) == 0) wl_event_loop_add_fd(G.loop, mpipe[0], WL_EVENT_READABLE, on_mpipe, NULL);
 	wl_event_loop_add_fd(G.loop, pipefd[0], WL_EVENT_READABLE, on_pipe, NULL);
+	mfile_timer = wl_event_loop_add_timer(G.loop, mfile_scan, NULL);
+	wl_event_source_timer_update(mfile_timer, 1500);
 	pthread_t t;
 	pthread_create(&t, NULL, bus_thread, NULL);
 	pthread_detach(t);
